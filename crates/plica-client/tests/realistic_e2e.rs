@@ -897,10 +897,7 @@ async fn plica_open_stdout_preview_cancel_and_immediate_send() {
         .unwrap();
     {
         let mut stdin = blocked_child.stdin.take().unwrap();
-        let line = format!(
-            "/stdout touch {} && echo pwned\n/quit\n",
-            sentinel.display()
-        );
+        let line = format!("/stdout echo pwned > \"{}\"\n/quit\n", sentinel.display());
         stdin.write_all(line.as_bytes()).await.unwrap();
         stdin.shutdown().await.unwrap();
     }
@@ -940,7 +937,7 @@ async fn plica_open_stdout_preview_cancel_and_immediate_send() {
         .unwrap();
     {
         let mut stdin = obs_child.stdin.take().unwrap();
-        let line = format!("/stdout touch {} && echo obs\n/quit\n", sentinel.display());
+        let line = format!("/stdout echo obs > \"{}\"\n/quit\n", sentinel.display());
         stdin.write_all(line.as_bytes()).await.unwrap();
         stdin.shutdown().await.unwrap();
     }
@@ -979,11 +976,11 @@ async fn plica_open_stdout_preview_cancel_and_immediate_send() {
         let mut stdin = child.stdin.take().unwrap();
         let script = concat!(
             // 1. /stdout loads into multiline buffer, append note, then /end sends!
-            "/stdout printf 'capsa://127.0.0.1:7443/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\\n'\n",
+            "/stdout echo capsa://127.0.0.1:7443/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
             "here is the archive\n",
             "/end\n",
             // 2. /stdout with ANSI escape preview hides content in non-interactive mode, then /cancel discards!
-            "/stdout printf '\\033[31mred-alert\\033[0m\\n'\n",
+            "/stdout echo \x1b[31mred-alert\x1b[0m\n",
             "/cancel\n",
             // 3. /stdout! sends immediately without needing /end!
             "/stdout! echo immediate-dispatch\n",
