@@ -9,6 +9,8 @@ This repository includes and links third-party components under their respective
 - **Vendored path**: `crates/plica-pow/vendor/hashwx/`
 - **License**: GNU Lesser General Public License v3.0 only (`LGPL-3.0-only`), full text at `crates/plica-pow/vendor/hashwx/LICENSE`.
 
+Release archives include the LGPL text in `HASHWX-LICENSE` and the accompanying GPLv3 text in `HASHWX-GPL-3.0.txt`. The source tree includes the latter in `crates/plica-pow/GPL-3.0.txt`. To relink, download the matching source archive from the same GitHub release, replace the vendored HashWX sources with a compatible version and run `cargo build --workspace --release --locked`.
+
 ### LGPL-3.0 §4 Notice & Relinking
 
 `plica-pow` compiles the vendored C implementation of HashWX via `crates/plica-pow/build.rs` and links it statically into `plica`, `plica-relay`, and `capsa`.
