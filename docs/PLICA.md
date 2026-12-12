@@ -360,13 +360,15 @@ MessageArchives:
 ```
 
 - **Private keys**: Stored by default in the OS keystore (macOS Keychain, Linux Secret Service, Windows Credential Manager) namespaced by a hash of canonical `PLICA_HOME` and tracked in SQLite via `keystore_backend` + `keystore_namespace`. For headless servers or automated tests, `PLICA_KEYSTORE=file` writes hex seeds under `keys/` (`0700` dir, atomic `0600` files on Unix; Windows relies on parent directory ACLs—use OS Credential Manager in production). Access, deletion and recovery must reject mismatched OS credential namespaces.
-- **State database (`~/.plica/state.db`, SQLite WAL, `0600`)**: Single source of truth for public key metadata, local contacts (name, optional preferred Relay and TTL), cursors, and verified messages (`timestamp`, `received_at`, raw `Plaintext`).
+- **State database (`~/.plica/state.db`, SQLite WAL)**: Single source of truth for public key metadata, local contacts (name, optional preferred Relay and TTL), cursors, and verified messages (`timestamp`, `received_at`, raw `Plaintext`).
 - **Software configuration (`~/.plica/config.toml`)**: Global software preferences only (`default_relay`, `default_ttl`, `default_identity`, `allowed_relays`, `[relays."<endpoint>"].pin`, `default_wait_secs`, `max_pow_attempts`, polling backoff bounds, `open_history_lines` defaulting to `5`, `editor`). Never mixes contact or room entries.
 - **TSV pipe interface**: `plica open`, `plica log`, `plica contact list`, `plica identity list`, and `plica room list` emit stable tab-separated columns for UNIX pipelines (`grep`, `awk`, `cut`, `capsa`). Local contacts are purely client-local views and are never shared with Relays or peers.
 
 ### 13.2 Persistent Mode
 
 Message archive insertion and cursor advancement MUST commit atomically inside a single SQLite transaction, advancing the in-memory cursor ONLY after commit succeeds. State directories use `0700` and DB/WAL/SHM/key files use `0600` on Unix.
+
+All file modes in this specification apply to Unix. On Windows, local state, file-based keys, archive staging files and editor drafts rely on directory ACLs. Private export to a regular file checks group and other permission bits on Unix only. Archive publication on Windows relies on hard links for no-overwrite and rename for replacement. The Windows implementation syncs file contents but omits parent directory sync. See the [platform notes](MANUAL.md#windows-behavior-and-limits).
 
 Self-sent messages persist upon `STORED` (`received_at` = local confirmation time); persistence errors MUST be reported explicitly. If STDOUT hits `BrokenPipe` or any I/O error after commit, the receive loop halts immediately and exits non-zero; committed messages remain retrievable via `plica log`.
 

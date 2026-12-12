@@ -17,7 +17,7 @@ jobs:
     name: Pre-Release Verification
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify docs/SPEC.md sync
         run: python3 scripts/gen-spec.py --check
@@ -75,7 +75,7 @@ jobs:
             cross: false
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install NASM (Windows)
         if: runner.os == 'Windows'
@@ -140,7 +140,7 @@ jobs:
           Compress-Archive -Path $Stage -DestinationPath "artifacts\$Name.zip"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: artifacts/*
@@ -155,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-files
           merge-multiple: true
@@ -177,7 +177,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ steps.meta.outputs.prerelease }}
           generate_release_notes: true

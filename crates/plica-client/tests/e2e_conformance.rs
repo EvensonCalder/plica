@@ -18,7 +18,6 @@ use plica_relay::server::{RelayConfig, RelayState, start_relay};
 use plica_relay::storage::RelayStorage;
 use plica_relay::transport::{
     build_server_config, export_connection_context, generate_self_signed_cert,
-    write_secret_file_0600,
 };
 use plica_relay::wire::{
     AppendReq, ClientRequest, DIR_FORWARD, ERR_INVALID, ERR_LIMIT, OP_APPEND, READ_STATUS_BOUNDARY,
@@ -401,7 +400,7 @@ fn strict_unix_permissions_for_state_and_secrets() {
     assert_eq!(keys_dir_mode, 0o700, "keys dir must be 0700");
 
     let secret_path = tmp_dir.join("relay.key.pem");
-    write_secret_file_0600(&secret_path, b"secret-key").unwrap();
+    plica_relay::transport::write_secret_file_0600(&secret_path, b"secret-key").unwrap();
     let sec_mode = std::fs::metadata(&secret_path)
         .unwrap()
         .permissions()

@@ -33,6 +33,17 @@ plica-relay --version
 capsa --version
 ```
 
+### Windows behavior and limits
+
+The Windows x64 build includes all three programs. It uses the same V1 encryption, signature and attachment checks as the Unix builds. Platform-specific behavior matters in four places.
+
+| Area | Windows behavior |
+| --- | --- |
+| Credentials and plaintext | Keep `PLICA_HOME`, Relay TLS keys, archives, editor drafts and downloads in private directories. Files inherit access control lists (ACLs). Windows Credential Manager protects private seeds by default. Unix mode checks such as `0600` and the private-export check on redirected files apply only on Unix. |
+| Pipelines | `/stdout` invokes `cmd /C`. Shell quoting and tools such as `awk` depend on the shell. For binary files use `capsa get -o report.pdf`. A synchronous write to a stalled Windows pipe can delay Ctrl+C and timeout handling until the write returns. |
+| File publication | Use a trusted local directory. Default no-overwrite publication uses a hard link and can fail on filesystems without hard-link support. Forced replacement uses rename. Windows lacks the Unix directory-handle checks used here against concurrent path changes. |
+| Shutdown and recovery | Use Ctrl+C to stop the Relay gracefully. SIGTERM handling is Unix-specific. Files are flushed before publication. The Windows build does not flush the parent directory after publishing a file, so a sudden power loss can affect the final directory entry. Relay `STORED` follows its own database commit rules. |
+
 ---
 
 ## 2. Core Concepts
@@ -294,7 +305,7 @@ plica log family --by-received -n 10 | capsa get \
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PLICA_HOME` | `~/.plica` | Directory storing `config.toml`, `state.db`, `locks/`, and (for file keystore) `keys/` |
-| `PLICA_KEYSTORE` | OS Keychain | Set to `file` on headless servers or in automated tests (stores hex seeds in `0600` files under `$PLICA_HOME/keys/`) |
+| `PLICA_KEYSTORE` | OS Keychain | Set to `file` for headless use or tests. Hex seeds under `$PLICA_HOME/keys/` use mode `0600` on Unix and inherited ACLs on Windows. |
 
 ### `~/.plica/config.toml`
 
@@ -349,7 +360,7 @@ Normal private deletion verifies that the matching seed actually exists in the r
 ### Portable Message Archives
 
 ```sh
-# Export all verified messages (re-verifies every ML-DSA-65 signature during export; 0600 atomic write)
+# Re-verify all signatures and export into a private directory
 plica archive export ./backup.plica
 
 # Export a single room or time slice

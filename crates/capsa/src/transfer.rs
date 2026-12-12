@@ -1830,8 +1830,8 @@ pub async fn fetch_info_with_cancel(
 
 /// Resolved destination metadata for unified atomic download (`-o <file>` & `-O <dir>`).
 struct ResolvedDest {
-    file_name: std::ffi::OsString,
     display_path: PathBuf,
+    #[cfg(unix)]
     direct_basename: bool,
 }
 
@@ -1908,7 +1908,10 @@ where
                 .unwrap_or_else(|| Path::new("."));
             guard.verify_parent_matches(dest_parent, &resolved.display_path)?;
         }
-        guard.commit_basename(&resolved.file_name, &resolved.display_path, force)?;
+        let file_name = resolved.display_path.file_name().ok_or_else(|| {
+            CapsaError::InvalidFilename(resolved.display_path.display().to_string())
+        })?;
+        guard.commit_basename(file_name, &resolved.display_path, force)?;
     }
     #[cfg(not(unix))]
     {
@@ -2002,10 +2005,9 @@ pub async fn download_to_file_atomic_with_budgets(
     if !force && dest.exists() {
         return Err(CapsaError::FileExists(dest.display().to_string()));
     }
-    let file_name = dest
-        .file_name()
-        .ok_or_else(|| CapsaError::InvalidFilename(dest.display().to_string()))?
-        .to_os_string();
+    if dest.file_name().is_none() {
+        return Err(CapsaError::InvalidFilename(dest.display().to_string()));
+    }
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -2015,8 +2017,8 @@ pub async fn download_to_file_atomic_with_budgets(
         parent,
         |_| {
             Ok(ResolvedDest {
-                file_name: file_name.clone(),
                 display_path: dest.to_path_buf(),
+                #[cfg(unix)]
                 direct_basename: false,
             })
         },
@@ -2109,8 +2111,8 @@ pub async fn download_into_dir_atomic_with_budgets(
             };
             let display_path = dir.join(&file_name);
             Ok(ResolvedDest {
-                file_name: std::ffi::OsString::from(file_name),
                 display_path,
+                #[cfg(unix)]
                 direct_basename: true,
             })
         },

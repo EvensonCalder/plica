@@ -21,7 +21,11 @@ This workspace builds three standalone binaries:
 - **Post-quantum end to end**: FIPS 204 ML-DSA-65 message & inbox-binding signatures, FIPS 203 ML-KEM-768 + `draft-ietf-hpke-pq-05` one-stage HPKE envelopes, and RFC 10024 `X25519MLKEM768` hybrid post-quantum TLS 1.3 transport.
 - **UNIX-first STDIO**: Interactive terminal sessions with history, external editor (`/editor`), safe command capture (`/stdout`), and short commands—or clean 5-column TSV streams (`plica open`, `plica log`) that plug straight into `grep`, `awk`, and `capsa`.
 - **Content-blind Relays**: Relays see only opaque records on 32-byte Locators and dynamic HashWX PoW—never identities, room membership, plaintext, or filenames.
-- **Portable & auditable local state**: Private seeds live in your OS keychain (macOS Keychain, Linux Secret Service, Windows Credential Manager); verified messages live in a single `0600` SQLite WAL database with streaming, cryptographically re-verified portable archive export/import.
+- **Portable & auditable local state**: Private seeds default to the OS keychain. SQLite WAL stores verified messages. Portable archive export and import both recheck signatures.
+
+## Platform support
+
+macOS, Linux and Windows x64 share the same V1 wire formats and cryptographic checks. The command examples below use a Unix shell. On Windows, keep state and downloads in directories protected by your account's ACLs. Use `capsa get -o` for binary output, especially when a downstream program might stop reading. See [Windows behavior and limits](docs/MANUAL.md#windows-behavior-and-limits).
 
 ## Quick Start
 

@@ -1,5 +1,4 @@
-use std::process::Stdio;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 
 fn unique_tag() -> u128 {
@@ -52,6 +51,9 @@ async fn relay_cli_rejects_incomplete_tls_pair_and_handles_sigterm_gracefully() 
     // 2. Unix SIGTERM triggers graceful shutdown (exit code 0)
     #[cfg(unix)]
     {
+        use std::process::Stdio;
+        use std::time::Duration;
+
         let term_db = base.join("sigterm.db");
         let child = Command::new(relay_bin)
             .args([

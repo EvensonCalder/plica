@@ -242,14 +242,13 @@ async fn expired_large_blocking_record_unblocks_blocked_on_price_via_periodic_pr
     let alice = Identity::generate().unwrap();
     let room = Room::generate().unwrap();
 
-    // Message 1: large ~15 KiB UTF-8 text -> 16 KiB bucket -> record ~22,796 bytes, ttl = 2s
     let big_text = "X".repeat(15_000);
-    run_send_from_bytes(
+    let (_, _, large_expiry) = run_send_from_bytes(
         &alice,
         &room.to_public(),
         &endpoint,
         Some(pin),
-        2,
+        30,
         10_000_000,
         &big_text,
         None,
@@ -287,6 +286,7 @@ async fn expired_large_blocking_record_unblocks_blocked_on_price_via_periodic_pr
     let aliases = AliasBook::default();
     let client_cfg = PlicaConfig {
         max_pow_attempts: 800,
+        default_wait_secs: 0,
         ..Default::default()
     };
     let mut phase = RecvPhase::initial_catchup();
@@ -321,8 +321,10 @@ async fn expired_large_blocking_record_unblocks_blocked_on_price_via_periodic_pr
     );
     assert!(out.is_empty());
 
-    // Wait for the 2-second TTL giant record to expire
-    tokio::time::sleep(Duration::from_millis(2400)).await;
+    let plica_relay::pg_storage::RelayStore::Sqlite(storage) = &relay.state.storage else {
+        unreachable!()
+    };
+    storage.advance_hwm_to_wall_at(large_expiry).unwrap();
 
     // Periodic ticks in BlockedOnPrice will run a READ(budget=1) probe on tick 3,
     // skip the expired giant record, discover the small ~6,668 B record, and deliver it!

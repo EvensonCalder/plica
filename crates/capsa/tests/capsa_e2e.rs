@@ -10,7 +10,7 @@ use plica_relay_client::RelayConnection;
 use std::io::Cursor;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -1255,7 +1255,6 @@ async fn capsa_round11_max_chunk_page_budget_busy_retry_and_outbound_allowlist()
 async fn capsa_round12_low_budget_manifest_probe_and_cancel_stalled_reader() {
     use plica_relay::load_control::{BasePrices, LoadControlConfig};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
     // 1. Expensive egress Relay: 4 KiB read costs ~4,097 attempts (> 1,500 cap!), while a small
     //    ~130-byte Manifest + data chunk costs < 200 attempts (well within 1,500 cap).
@@ -1343,8 +1342,6 @@ async fn capsa_round12_low_budget_manifest_probe_and_cancel_stalled_reader() {
 ///    pipe exit promptly upon receiving real `SIGINT` without hanging on Tokio runtime shutdown!
 #[tokio::test]
 async fn capsa_round13_sealer_chunk_mismatch_and_real_pipe_sigint_exit() {
-    use std::time::Duration;
-
     // 1. ChunkSealer rejects unreadable Manifest whose total_chunks != sealed chunks
     let mut sealer = ChunkSealer::create_drop("127.0.0.1:7443".into(), None).unwrap();
     let _ = sealer.seal_next_data(b"chunk-0").unwrap();
@@ -1414,8 +1411,6 @@ async fn capsa_round13_sealer_chunk_mismatch_and_real_pipe_sigint_exit() {
 /// 2. `DownloadBudgets` independently enforces `max_wire_bytes`, `max_total_pow`, and `timeout`.
 #[tokio::test]
 async fn capsa_round14_uri_strictness_and_cumulative_download_budgets() {
-    use std::time::Duration;
-
     // 1. URI direct parsing rejects whitespace inside `#pin` (matching stream scanner)
     let (relay, ep, pin) = spawn_relay(RelayConfig::default()).await;
     let data = vec![0x55u8; 4096];
@@ -1530,8 +1525,6 @@ async fn capsa_round14_uri_strictness_and_cumulative_download_budgets() {
 /// 3. Pre-request `max_wire_bytes` clamping stops downloads BEFORE exceeding the wire budget.
 #[tokio::test]
 async fn capsa_round15_manifest_structural_decode_overflow_timeout_and_pre_request_wire_cap() {
-    use std::time::Duration;
-
     // 1a. Impossible manifest: 1 chunk claiming 10 MiB (max 1 chunk is ~1 MiB)
     // Both `encode()` and `decode()` must symmetrically reject it!
     let bad_1chunk = capsa::CapsaManifest {
@@ -1829,10 +1822,6 @@ async fn capsa_round16_upload_eof_integrity_sealer_and_shared_all_budget() {
 ///    non-zero exit code (NEVER hangs until downstream unblocks and NEVER prints `verified`).
 #[tokio::test]
 async fn capsa_round17_pre_params_wire_cap_and_blocked_stdout_pipe_timeout() {
-    use std::process::Stdio;
-    use std::time::Duration;
-    use tokio::process::Command;
-
     let (relay, ep, pin) = spawn_relay(RelayConfig::default()).await;
     // 256 KiB payload exceeds OS pipe buffer (64 KiB on macOS/Linux) so writing to an unread pipe blocks!
     let big = vec![0x5Au8; 256 * 1024];
@@ -1846,8 +1835,6 @@ async fn capsa_round17_pre_params_wire_cap_and_blocked_stdout_pipe_timeout() {
     )
     .await
     .unwrap();
-    let uri_str = put.uri.to_uri_string();
-
     // 1. `--max-wire-bytes 1` rejects BEFORE receiving 61-byte PARAMS frame (0 bytes used)!
     let (budget_1b, _) = capsa::build_transfer_budget(
         &capsa::DownloadBudgets {
@@ -1897,7 +1884,7 @@ async fn capsa_round17_pre_params_wire_cap_and_blocked_stdout_pipe_timeout() {
         let _ = std::fs::remove_dir_all(&tmp_home);
         std::fs::create_dir_all(&tmp_home).unwrap();
         let mut child = Command::new(capsa_bin)
-            .args(["get", &uri_str, "--timeout", "1s"])
+            .args(["get", &put.uri.to_uri_string(), "--timeout", "1s"])
             .env("PLICA_HOME", &tmp_home)
             .stdin(Stdio::null())
             .stdout(Stdio::piped()) // Intentionally NOT read so pipe fills & blocks!
@@ -1936,9 +1923,6 @@ async fn capsa_round17_pre_params_wire_cap_and_blocked_stdout_pipe_timeout() {
 #[tokio::test]
 async fn capsa_round18_ctrl_c_blocked_stdout_no_spin_and_format_invariants() {
     use capsa::format::{CapsaManifest, ChunkSealer};
-    use std::process::Stdio;
-    use std::time::Duration;
-    use tokio::process::Command;
 
     // 1. Format invariants: no empty data chunks, no `total_bytes == 0` with `total_chunks > 0`!
     let mut sealer = ChunkSealer::create_drop("127.0.0.1:7443".into(), None).unwrap();

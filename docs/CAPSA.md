@@ -154,6 +154,8 @@ encoded_manifest = CapsaManifest {
 
 ### 5.3 Atomic File Output & No-Clobber
 
+On Windows, a synchronous stdout write may block beyond the deadline. The client checks cancellation and time limits before and after the write. Use file output for unattended binary downloads. Windows file output uses path-based parent validation, hard links for no-overwrite, and rename for replacement. It requires a trusted directory and compatible filesystem. The client syncs the file before publication. Parent directory sync and directory-fd protection are Unix-specific.
+
 When writing with `-o <path>` or `-O <dir>`:
 - **Unix directory-fd race-free commit**: Pin the target parent directory fd (`O_DIRECTORY | O_CLOEXEC`) and `(st_dev, st_ino)`, create a hidden private temp file `.capsa.tmp.<pid>.<seq>` via `openat(..., O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)`, pre-check target existence right after fetching Manifest, write/verify/fsync, then publish via `linkat` + `unlinkat` (default atomic no-clobber) or `renameat` (`-f / --force`) and `fsync(dir_fd)` (reporting a distinct `PostCommitSyncFailed` if directory fsync fails after publication).
 - **Cross-platform cleanup & trust assumptions**: An RAII guard removes the temp file on any error, cancel, or panic (leftover `.capsa.tmp.*` files after `SIGKILL`/power loss require manual cleanup). Unix locks temp files to `0o600`; Windows inherits target directory ACLs (place downloads inside a user-private directory). With `-O <dir> --force`, sanitized remote filenames may overwrite existing files inside `<dir>`; avoid `--force` or use a dedicated empty directory for untrusted senders.
