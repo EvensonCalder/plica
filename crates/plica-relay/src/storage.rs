@@ -392,7 +392,7 @@ pub struct RelayStorage {
     db_path: Option<PathBuf>,
     /// Exclusive OS file lock (`<db>.relay.lock`) ensuring at most one active Relay process
     /// owns a SQLite database at a time (preventing cross-instance missed `WAIT` wakeups).
-    _instance_lock: Option<fs::File>,
+    _instance_lock: Option<InstanceLock>,
     max_storage_bytes: u64,
     max_clock_rollback_secs: u64,
     max_clock_forward_jump_secs: u64,
@@ -406,6 +406,14 @@ pub struct RelayStorage {
     /// Shared `WaiterRegistry` bound to this storage instance so multiple `RelayState` / listeners
     /// attached to the same handle never split `APPEND -> WAIT` wakeups.
     waiters: Mutex<Option<Arc<crate::waiters::WaiterRegistry>>>,
+}
+
+struct InstanceLock(fs::File);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 fn current_unix_secs() -> u64 {
@@ -567,6 +575,7 @@ impl RelayStorage {
             )),
             fs::TryLockError::Error(io_err) => StorageError::Io(io_err),
         })?;
+        let instance_lock = InstanceLock(lock_file);
 
         #[cfg(unix)]
         {
@@ -601,7 +610,7 @@ impl RelayStorage {
         let st = Self::init(
             conn,
             Some(canon_path.clone()),
-            Some(lock_file),
+            Some(instance_lock),
             max_storage_bytes,
         )?;
         tighten_db_permissions(&canon_path)?;
@@ -616,7 +625,7 @@ impl RelayStorage {
     fn init(
         conn: Connection,
         db_path: Option<PathBuf>,
-        instance_lock: Option<fs::File>,
+        instance_lock: Option<InstanceLock>,
         max_storage_bytes: u64,
     ) -> Result<Self, StorageError> {
         let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
@@ -1962,6 +1971,30 @@ mod tests {
         assert!(store.cached_disk_bytes() < 512 * 1024);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_storage_releases_lock_even_with_inherited_descriptor() {
+        let directory = storage_dir("inherited-lock");
+        let database = directory.join("relay.db");
+        let store = RelayStorage::open(&database, 8 << 20).unwrap();
+        let inherited = store
+            ._instance_lock
+            .as_ref()
+            .unwrap()
+            .0
+            .try_clone()
+            .unwrap();
+        assert!(matches!(
+            RelayStorage::open(&database, 8 << 20),
+            Err(StorageError::InstanceLocked(_))
+        ));
+        drop(store);
+        let reopened = RelayStorage::open(&database, 8 << 20);
+        drop(inherited);
+        drop(reopened.unwrap());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

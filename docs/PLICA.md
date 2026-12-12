@@ -1,6 +1,7 @@
 # plica Protocol Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 

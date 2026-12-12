@@ -1,6 +1,7 @@
 # plica / Relay / capsa — Complete V1 Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 
@@ -10,7 +11,8 @@ This combined document merges the three independently versioned V1 specification
 
 # Relay Protocol Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 
@@ -454,6 +456,8 @@ Errors never modify existing records. Servers may disconnect immediately for glo
 
 ## 8. Server Implementation
 
+The SQLite instance lock covers the lifetime of the storage connections. After closing them, the reference implementation explicitly unlocks the file so that a duplicate descriptor cannot delay an immediate restart.
+
 Relay defaults to embedded SQLite (zero-config single file with dedicated idle-first `READ` and `WAIT` read-only pools, row-short-circuit streaming reads, pure read-only `clock_hwm` expiration checks, `InterruptHandle` cancellation, bounded incremental vacuum, background-refreshed filesystem headroom cache, bounded 50 ms `TRUNCATE` checkpoints, `fullfsync=ON` on macOS, and an exclusive single-instance file lock `<canonical_db>.relay.lock` resolving symlinks and rejecting hard-linked files with `nlink > 1`).
 
 The reference implementation also includes an **experimental PostgreSQL backend** (`PLICA_RELAY_POSTGRES_URL` / `--postgres-url-file` / `--postgres-url`) for large-scale public deployments: non-loopback connections enforce authenticated TLS (`sslmode=require` checked against actual dial target `host`/`hostaddr`); the writer session holds a session-scoped `pg_try_advisory_lock` enforcing single active instance; writer health is driven by a session-epoch state machine (`OwnershipTracker` + `watch::send_replace`) so stale driver exits never overwrite newer sessions, driver termination or `invalidate()` cancels in-flight `READ` and active `WAIT`, and startup actively probes writer liveness after pool initialization before publishing healthy; permanent advisory-lock loss sets the lost flag, rejects all operations, and triggers graceful process shutdown; every new/reconnected session verifies `fsync = on`, `synchronous_commit != off`, and permanent `meta`/`records` tables, while every write transaction enforces `SET LOCAL synchronous_commit = on`; all operations carry client-side end-to-end deadlines, `COMMIT` transport/timeout errors disconnect to preserve unknown-outcome semantics, and `READ` fetches bounded pages and discards timed-out/cancelled connections. Size memory for driver rows as well as the response buffers. Validate against a real PostgreSQL cluster before production use.
@@ -563,7 +567,8 @@ With Q32.32 wire integers `(P_o, P_i, P_e, P_s, P_w) = (429496729600, 2147483648
 
 # plica Protocol Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 
@@ -1189,7 +1194,8 @@ Cross-implementation release sign-off should pair this vector with independent e
 
 # capsa Protocol & CLI Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 

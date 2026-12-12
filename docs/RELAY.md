@@ -1,6 +1,7 @@
 # Relay Protocol Specification
 
-**Version:** 1.0-rc.2  
+**Version:** 1.0-rc.3
+
 **Date:** 2026-12-12  
 **Status:** Release Candidate
 
@@ -443,6 +444,8 @@ ERROR {
 Errors never modify existing records. Servers may disconnect immediately for global protection. There is no persistent consumer state, price refund, or application error payload.
 
 ## 8. Server Implementation
+
+The SQLite instance lock covers the lifetime of the storage connections. After closing them, the reference implementation explicitly unlocks the file so that a duplicate descriptor cannot delay an immediate restart.
 
 Relay defaults to embedded SQLite (zero-config single file with dedicated idle-first `READ` and `WAIT` read-only pools, row-short-circuit streaming reads, pure read-only `clock_hwm` expiration checks, `InterruptHandle` cancellation, bounded incremental vacuum, background-refreshed filesystem headroom cache, bounded 50 ms `TRUNCATE` checkpoints, `fullfsync=ON` on macOS, and an exclusive single-instance file lock `<canonical_db>.relay.lock` resolving symlinks and rejecting hard-linked files with `nlink > 1`).
 
