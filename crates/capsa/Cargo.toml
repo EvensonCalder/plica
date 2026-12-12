@@ -1,0 +1,30 @@
+[package]
+name = "capsa"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Encrypted ephemeral file-drop CLI on Relay V1 with 256-bit random URI keys and streaming AEAD"
+
+[[bin]]
+name = "capsa"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+plica-relay-client = { path = "../plica-relay-client" }
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+plica-relay = { path = "../plica-relay" }

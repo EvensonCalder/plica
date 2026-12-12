@@ -1,0 +1,23 @@
+[package]
+name = "plica-relay-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared Relay V1 wire protocol, TLS 1.3 PQ transport, and async client"
+
+[dependencies]
+hex.workspace = true
+plica-pow = { path = "../plica-pow" }
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+toml.workspace = true
+webpki-roots.workspace = true

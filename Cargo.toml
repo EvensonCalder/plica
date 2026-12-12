@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/plica-pow",
+    "crates/plica-protocol",
+    "crates/plica-relay-client",
+    "crates/plica-relay",
+    "crates/plica-client",
+    "crates/capsa",
+]
+
+[workspace.package]
+version = "0.1.0-rc.2"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/EvensonCalder/plica"
+
+[workspace.dependencies]
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+base64 = "0.23"
+cc = "1.2"
+clap = { version = "4.5", features = ["derive"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hex = "0.4"
+keyring = "4.2"
+ml-dsa = { version = "0.1", features = ["getrandom", "zeroize"] }
+ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
+rcgen = "0.14"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustyline = "19"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "logging"] }
+rustls-pki-types = "1.14"
+rustls-native-certs = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.11"
+shake = "0.1"
+socket2 = "0.6"
+thiserror = "2.0"
+tokio = { version = "1.50", features = ["full"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = "0.14"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging"] }
+toml = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+webpki-roots = "1.0"
+zeroize = { version = "1.8", features = ["derive"] }

@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+*.db
+*.db-wal
+*.db-shm
+*.relay.lock
+*.tls.lock
+*.key.pem
+*.cert.pem
+*.tmp.*
+.plica/
+.DS_Store
+*.seed
+*.priv.key
+*.plica

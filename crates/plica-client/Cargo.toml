@@ -1,0 +1,37 @@
+[package]
+name = "plica-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "plica V1 STDIO client and CLI"
+
+[[bin]]
+name = "plica"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+hex.workspace = true
+keyring.workspace = true
+plica-pow = { path = "../plica-pow" }
+plica-protocol = { path = "../plica-protocol" }
+plica-relay-client = { path = "../plica-relay-client" }
+rusqlite.workspace = true
+rustyline.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+unicode-width = "0.2"
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+plica-relay = { path = "../plica-relay" }
+rustls-pki-types.workspace = true
+tokio-rustls.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "plica-pow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "HashWX v1.0.0 PoW solver/verifier and Relay Q32.32 resource pricing"
+
+[dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
