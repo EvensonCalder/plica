@@ -2,6 +2,11 @@
 
 All notable changes to `plica`, `plica-relay`, and `capsa` are documented in this file.
 
+## [0.1.0-rc.8] - 2026-12-14
+
+### Fixed
+- Fixed Windows path separator in the `plica open` Tab-completion unit test (`tmp.join("hel")` instead of `{}/hel`) so `rustyline`'s native `FilenameCompleter` passes on Windows x86_64.
+
 ## [0.1.0-rc.7] - 2026-12-14
 
 ### Added

@@ -4357,7 +4357,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let target_file = tmp.join("hello_xhx.txt");
         fs::write(&target_file, b"hi").unwrap();
-        let line = format!("/o capsa put {}/hel", tmp.display());
+        let line = format!("/o capsa put {}", tmp.join("hel").display());
         let (start, pairs) = helper.complete(&line, line.len(), &ctx).unwrap();
         assert!(start <= line.len());
         assert!(
