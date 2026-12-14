@@ -2,6 +2,12 @@
 
 All notable changes to `plica`, `plica-relay`, and `capsa` are documented in this file.
 
+## [0.1.0-rc.6] - 2026-12-14
+
+### Fixed
+- Eliminated the `libc::time_t` deprecation warning on musl targets in `crates/plica-client/src/stdio.rs` by inferring the platform `localtime_r` time argument via `try_into()`.
+- Fixed the static-binary verification regex in `.github/workflows/release.yml` (`static(ally|-pie) linked`) so `aarch64-unknown-linux-musl` (`statically linked`) passes packaging cleanly alongside `x86_64-unknown-linux-musl` (`static-pie linked`).
+
 ## [0.1.0-rc.5] - 2026-12-14
 
 ### Fixed

@@ -102,7 +102,8 @@ fn unix_secs_to_local_ymd_hm(secs: u64) -> Option<(i32, u32, u32, u32, u32)> {
     if secs > 253_402_300_799 {
         return None;
     }
-    let t = secs as libc::time_t;
+    // Infer the exact platform `localtime_r` time parameter without naming musl's deprecated `libc::time_t` alias.
+    let t = secs.try_into().ok()?;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let res = unsafe { libc::localtime_r(&t, &mut tm) };
     if res.is_null() {

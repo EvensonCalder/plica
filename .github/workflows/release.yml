@@ -132,7 +132,7 @@ jobs:
           # Verify static binaries run cleanly on host glibc Linux with zero shared-library deps
           for bin in plica plica-relay capsa; do
             BIN_PATH="target/${{ matrix.target }}/release/${bin}"
-            file "${BIN_PATH}" | grep -E "static(-pie)? linked"
+            file "${BIN_PATH}" | grep -E "static(ally|-pie) linked"
             "${BIN_PATH}" --version
           done
 
