@@ -2,6 +2,12 @@
 
 All notable changes to `plica`, `plica-relay`, and `capsa` are documented in this file.
 
+## [0.1.0-rc.5] - 2026-12-14
+
+### Fixed
+- **Armor import UX**: `parse_armor` now tolerates leading and trailing blank/whitespace-only lines (common when copy-pasting keys from terminals or chat UIs) while still strictly rejecting internal blank lines, bare `\r`, and non-blank trailing data.
+- **Linux `aarch64-unknown-linux-musl` static linking**: `crates/plica-pow/build.rs` now links the compiler's static `libgcc` on `aarch64` + `musl` so `hashwx`'s `__builtin___clear_cache` (`__clear_cache`) resolves cleanly under `+crt-static` (`-nodefaultlibs`).
+
 ## [0.1.0-rc.4] - 2026-12-14
 
 ### Changed (CLI UX)

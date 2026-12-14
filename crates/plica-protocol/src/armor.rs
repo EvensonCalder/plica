@@ -117,11 +117,18 @@ pub fn parse_armor(input: &str) -> Result<Credential, ArmorError> {
             break;
         }
     }
-    // Trim at most ONE trailing empty element produced by a final LF; extra trailing blank lines are rejected.
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    if lines.len() < 3 || lines.last() == Some(&"") {
+    // Trim leading and trailing blank lines (common when copy-pasting from terminals or chat UIs),
+    // while strictly rejecting internal blank lines, bare CR, and non-blank trailing garbage.
+    let start = lines
+        .iter()
+        .position(|l| !l.bytes().all(|b| b == b' ' || b == b'\t'))
+        .ok_or(ArmorError::MalformedFraming)?;
+    let end_idx = lines
+        .iter()
+        .rposition(|l| !l.bytes().all(|b| b == b' ' || b == b'\t'))
+        .ok_or(ArmorError::MalformedFraming)?;
+    let lines = &lines[start..=end_idx];
+    if lines.len() < 3 {
         return Err(ArmorError::MalformedFraming);
     }
 
@@ -252,6 +259,16 @@ mod tests {
         assert!(
             matches!(parse_armor(&crlf).unwrap(), Credential::RoomPrivate(p) if p.id() == room.id())
         );
+
+        // Leading and trailing blank lines accepted (common when copy-pasting from terminals)
+        let with_blank_lines = format!("\n  \n{a4}\n\n");
+        assert!(
+            matches!(parse_armor(&with_blank_lines).unwrap(), Credential::RoomPrivate(p) if p.id() == room.id())
+        );
+
+        // Internal blank line between BEGIN and END still strictly rejected
+        let with_internal_blank = a4.replacen('\n', "\n\n", 1);
+        assert!(parse_armor(&with_internal_blank).is_err());
 
         // Trailing garbage rejected
         let with_extra = format!("{a4}extra\n");

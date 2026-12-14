@@ -44,4 +44,29 @@ fn main() {
     build.file("src/jit_probe.c");
 
     build.compile("hashwx");
+
+    // On static aarch64-unknown-linux-musl (`+crt-static`), rustc invokes `cc -nodefaultlibs`,
+    // omitting `libgcc.a` which supplies `__clear_cache` used by `compiler_a64.c`'s
+    // `__builtin___clear_cache` for ARM64 JIT I-cache invalidation.
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl")
+    {
+        let compiler = build.get_compiler();
+        if let Ok(output) = compiler
+            .to_command()
+            .arg("-print-libgcc-file-name")
+            .output()
+            && output.status.success()
+        {
+            let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let path = std::path::Path::new(&path_str);
+            if let (Some(dir), Some(fname)) =
+                (path.parent(), path.file_name().and_then(|s| s.to_str()))
+                && let Some(lib) = fname.strip_prefix("lib").and_then(|s| s.strip_suffix(".a"))
+            {
+                println!("cargo:rustc-link-search=native={}", dir.display());
+                println!("cargo:rustc-link-lib=static={lib}");
+            }
+        }
+    }
 }

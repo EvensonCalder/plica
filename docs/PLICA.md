@@ -331,7 +331,7 @@ Clients deduplicate verified messages strictly by the full 32-byte `MessageDiges
 -----END PLICA V1 ROOM PUBLIC KEY-----
 ```
 
-Uses RFC 4648 standard Base64 with canonical `=` padding, wrapped at 64 characters per line on export with ASCII LF endings (including trailing LF) and no extra headers, comments, endpoints, or metadata. Importers accept CRLF and varying Base64 line widths while rejecting bare `\r`, invalid characters, non-canonical padding, wrong lengths, type mismatches, trailing garbage, and malformed public keys. One credential per import.
+Uses RFC 4648 standard Base64 with canonical `=` padding, wrapped at 64 characters per line on export with ASCII LF endings (including trailing LF) and no extra headers, comments, endpoints, or metadata. Importers accept CRLF, leading/trailing blank lines, and varying Base64 line widths while rejecting bare `\r`, internal blank lines, invalid characters, non-canonical padding, wrong lengths, type mismatches, trailing garbage, and malformed public keys. One credential per import.
 
 Importing `PLICA V1 IDENTITY PUBLIC KEY` MUST verify `inbox_binding_sig` before saving `IdentityID` and `inbox_public_key`. Upgrading an existing public record to a private record with matching keys is allowed; conflicting key material MUST be rejected without overwriting existing seeds.
 

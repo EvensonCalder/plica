@@ -1570,14 +1570,25 @@ async fn round8_audit_regressions_piped_exit_archive_recv_time_index_plan_armor_
         );
     }
 
-    // 2. Armor strictly rejects extra trailing blank lines after END line
+    // 2. Armor tolerates leading/trailing blank lines (terminal copy-paste) while rejecting
+    //    internal blank lines and non-blank trailing garbage after END
     let room = Room::generate().unwrap();
     let valid_armor = export_room_public(&room.to_public());
     assert!(parse_armor(&valid_armor).is_ok());
-    let extra_blank = format!("{valid_armor}\n");
+    let extra_blank = format!("\n{valid_armor}\n\n");
     assert!(
-        parse_armor(&extra_blank).is_err(),
-        "extra trailing blank line after Armor END must be rejected"
+        parse_armor(&extra_blank).is_ok(),
+        "leading/trailing blank lines around Armor must be accepted"
+    );
+    let internal_blank = valid_armor.replacen('\n', "\n\n", 1);
+    assert!(
+        parse_armor(&internal_blank).is_err(),
+        "blank line inside Armor Base64 body must be rejected"
+    );
+    let trailing_garbage = format!("{valid_armor}\nextra\n");
+    assert!(
+        parse_armor(&trailing_garbage).is_err(),
+        "non-blank trailing garbage after Armor END must be rejected"
     );
 
     // 3. Archive import uses `min(msg.timestamp_us, import_now_us)` for `received_at_us`,
