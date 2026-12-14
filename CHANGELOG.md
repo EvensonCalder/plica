@@ -2,6 +2,18 @@
 
 All notable changes to `plica`, `plica-relay`, and `capsa` are documented in this file.
 
+## [0.1.0-rc.7] - 2026-12-14
+
+### Added
+- **Interactive Tab completion in `plica open` (TTY)**: press `Tab` to complete `/` slash commands, `/id` local private identity aliases (`+ none`), `/ttl` duration presets, and after `/o` / `/o!` / `/stdout` / `/stdout!` both `$PATH` executables (including after `|`, `;`, `&`) and local file/directory paths.
+
+### Changed
+- **`/stdout` (`/o`) empty output handling**: commands exiting with status `0` and empty STDOUT now print a neutral notice (`command exited cleanly with no output`) instead of an error, matching `/editor` behavior.
+- **Stage-specific timeout diagnostics**: `RelayClientError::Timeout` now reports the exact operation phase (`tcp connect`, `tls handshake`, `request write`, `PARAMS response`, `WAIT response`, `READ response`, `APPEND response`, `PoW solve`, etc.).
+
+### Fixed
+- **Idle blackhole timeout reconnect & faster dead-socket detection**: added `RelayClientError::Timeout(_)` to transparent single-occurrence idle reconnects in `plica open` (suppressing noisy `receive error: operation timed out` spam on silent NAT/sleep drops while keeping `--verbose` and repeated-failure diagnostics), and configured `TcpKeepalive::with_retries(3)` (`25s + 3×10s = 55s` detection under `WAIT(45s) + 15s`).
+
 ## [0.1.0-rc.6] - 2026-12-14
 
 ### Fixed

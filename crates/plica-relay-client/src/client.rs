@@ -62,8 +62,8 @@ pub enum RelayClientError {
     PinMismatch { expected: String, actual: String },
     #[error("ALPN mismatch: expected relay/1")]
     AlpnMismatch,
-    #[error("operation timed out")]
-    Timeout,
+    #[error("operation timed out ({0})")]
+    Timeout(&'static str),
     #[error("invalid server name '{0}'")]
     InvalidServerName(String),
     #[error("wire error: {0}")]
@@ -244,7 +244,7 @@ impl RelayClientError {
         matches!(
             self,
             RelayClientError::Io(_)
-                | RelayClientError::Timeout
+                | RelayClientError::Timeout(_)
                 | RelayClientError::ConnectionInvalidated
                 | RelayClientError::Wire(WireError::Eof | WireError::Io(_))
         )
@@ -443,7 +443,7 @@ impl RelayConnection {
                         "overall --timeout budget exceeded".into(),
                     )
                 } else {
-                    RelayClientError::Timeout
+                    RelayClientError::Timeout("tcp connect")
                 }
             })??;
         configure_tcp_keepalive(&tcp);
@@ -491,7 +491,7 @@ impl RelayConnection {
                         "overall --timeout budget exceeded".into(),
                     ));
                 }
-                return Err(RelayClientError::Timeout);
+                return Err(RelayClientError::Timeout("tls handshake"));
             }
         };
         verify_alpn(stream.get_ref().1).map_err(|_| RelayClientError::AlpnMismatch)?;
@@ -727,7 +727,7 @@ impl RelayConnection {
                 {
                     return self.poison(be);
                 }
-                return self.poison(RelayClientError::Timeout);
+                return self.poison(RelayClientError::Timeout("request write"));
             }
         }
         let budget_ref = self.transfer_budget.as_deref();
@@ -798,7 +798,13 @@ impl RelayConnection {
                 {
                     return self.poison(be);
                 }
-                self.poison(RelayClientError::Timeout)
+                let stage = match req {
+                    ClientRequest::Params => "PARAMS response",
+                    ClientRequest::Append(_) => "APPEND response",
+                    ClientRequest::Read(_) => "READ response",
+                    ClientRequest::Wait(_) => "WAIT response",
+                };
+                self.poison(RelayClientError::Timeout(stage))
             }
         }
     }
@@ -904,7 +910,7 @@ impl RelayConnection {
             solve_budget = b.trim_duration(solve_budget)?;
         }
         if solve_budget.is_zero() {
-            return self.poison(RelayClientError::Timeout);
+            return self.poison(RelayClientError::Timeout("PoW idle headroom"));
         }
         let target_w = if workload > 10 {
             workload.saturating_add(workload / 20)
@@ -1014,7 +1020,7 @@ impl RelayConnection {
                 {
                     return self.poison(be);
                 }
-                self.poison(RelayClientError::Timeout)
+                self.poison(RelayClientError::Timeout("PoW solve"))
             }
             Err(PowError::BudgetExceeded) => {
                 if let Some(ref b) = self.transfer_budget

@@ -144,6 +144,14 @@ pub fn configure_tcp_keepalive(stream: &TcpStream) {
     let keepalive = TcpKeepalive::new()
         .with_time(Duration::from_secs(25))
         .with_interval(Duration::from_secs(10));
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "windows"
+    ))]
+    let keepalive = keepalive.with_retries(3);
     let _ = sock.set_tcp_keepalive(&keepalive);
     let _ = stream.set_nodelay(true);
 }

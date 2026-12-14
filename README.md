@@ -72,7 +72,7 @@ plica log notes --by-received -n 10 | capsa get -O ./downloads
 
 ## Status & Security Notes
 
-- Current release candidate: **`0.1.0-rc.6`**.
+- Current release candidate: **`0.1.0-rc.7`**.
 - `plica` uses static asymmetric Room keys (no automatic forward secrecy or ratchets—manual key rotation creates a fresh Room) and does not hide network-level metadata (source IPs, bucketed envelope sizes, or Locator access timing). See [docs/PLICA.md §16](docs/PLICA.md#16-security-properties) and [docs/CAPSA.md §7](docs/CAPSA.md#7-security-properties--boundaries).
 - The PostgreSQL backend for `plica-relay` (`--postgres-url` / `PLICA_RELAY_POSTGRES_URL`) is **experimental**; default SQLite is the primary V1 backend.
 

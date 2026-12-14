@@ -11,9 +11,14 @@ use plica_relay_client::wire::{
     DIR_FORWARD, READ_STATUS_BOUNDARY, READ_STATUS_MORE, READ_STATUS_NEED_BUDGET, ServerLimits,
     WireError,
 };
+use rustyline::completion::{Completer, FilenameCompleter, Pair};
 use rustyline::error::ReadlineError;
-use rustyline::{DefaultEditor, ExternalPrinter};
-use std::collections::{HashSet, VecDeque};
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::history::DefaultHistory;
+use rustyline::validate::Validator;
+use rustyline::{Context, Editor, ExternalPrinter, Helper};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1497,12 +1502,34 @@ pub async fn run_open(
     let has_sender = Arc::new(AtomicBool::new(sender_identity.is_some()));
     let has_sender_stdin = Arc::clone(&has_sender);
 
-    // Enable full rustyline editing + Up/Down history + ExternalPrinter when BOTH stdin & stdout are interactive TTYs.
-    let mut rusty_editor: Option<DefaultEditor> = if stdin_is_tty && stdout_is_tty {
-        DefaultEditor::new().ok()
-    } else {
-        None
-    };
+    // Enable full rustyline editing + Up/Down history + Tab completion + ExternalPrinter when BOTH stdin & stdout are interactive TTYs.
+    let mut rusty_editor: Option<Editor<PlicaHelper, DefaultHistory>> =
+        if stdin_is_tty && stdout_is_tty {
+            let mut id_names: Vec<String> = Vec::new();
+            if let Ok(ids) = cred_db.list_identities() {
+                for rec in ids {
+                    if rec.has_private {
+                        let hex = rec.id.to_hex();
+                        if let Some(alias) = opts.aliases.get(&hex) {
+                            id_names.push(alias.to_string());
+                        } else {
+                            id_names.push(rec.id.short_hex());
+                        }
+                    }
+                }
+            }
+            id_names.push("none".to_string());
+            id_names.sort();
+            id_names.dedup();
+            Editor::<PlicaHelper, DefaultHistory>::new()
+                .ok()
+                .map(|mut ed| {
+                    ed.set_helper(Some(PlicaHelper::new(id_names)));
+                    ed
+                })
+        } else {
+            None
+        };
     let ext_printer: Option<Arc<Mutex<Box<dyn ExternalPrinter + Send>>>> = rusty_editor
         .as_mut()
         .and_then(|ed| ed.create_external_printer().ok())
@@ -2059,7 +2086,7 @@ pub async fn run_open(
                                 print_prompt(show_raw_prompt, &prompt_name_stdin, false);
                             } else {
                                 match capture_command_stdout(cmd_str) {
-                                    Ok(captured) => {
+                                    Ok(Some(captured)) => {
                                         if immediate {
                                             eprintln!(
                                                 "captured {} bytes from command; sending...",
@@ -2097,6 +2124,10 @@ pub async fn run_open(
                                             multiline_overflow = false;
                                             print_prompt(show_raw_prompt, &prompt_name_stdin, true);
                                         }
+                                    }
+                                    Ok(None) => {
+                                        eprintln!("command exited cleanly with no output");
+                                        print_prompt(show_raw_prompt, &prompt_name_stdin, false);
                                     }
                                     Err(msg) => {
                                         eprintln!("error: {msg}");
@@ -3391,7 +3422,7 @@ fn is_transient_idle_disconnect(err: &(dyn std::error::Error + Send + Sync + 'st
         return false;
     };
     match rce {
-        RelayClientError::Wire(WireError::Eof) => true,
+        RelayClientError::Timeout(_) | RelayClientError::Wire(WireError::Eof) => true,
         RelayClientError::Wire(WireError::Io(io_err)) | RelayClientError::Io(io_err) => matches!(
             io_err.kind(),
             io::ErrorKind::ConnectionReset
@@ -3562,7 +3593,7 @@ fn erase_terminal_rows(rows: usize) {
 /// Execute a local shell command for `/stdout` / `/stdout!`, inheriting STDERR so progress
 /// indicators remain visible while safely bounding STDOUT to `MAX_TEXT_BYTES` and never
 /// touching the parent process's STDIN.
-fn capture_command_stdout(cmd_str: &str) -> Result<String, String> {
+fn capture_command_stdout(cmd_str: &str) -> Result<Option<String>, String> {
     use std::process::{Command, Stdio};
 
     #[cfg(unix)]
@@ -3619,9 +3650,9 @@ fn capture_command_stdout(cmd_str: &str) -> Result<String, String> {
         }
     }
     if text.is_empty() {
-        return Err("command produced empty stdout; nothing to send".to_string());
+        return Ok(None);
     }
-    Ok(text)
+    Ok(Some(text))
 }
 
 /// Redact secret key material from any `capsa://<relay>/<43-char-key>[#<pin>]` URIs before
@@ -3863,7 +3894,222 @@ fn edit_buffer_in_editor(
     }
 }
 
-fn terminal_width_from_editor(rusty_editor: &mut Option<DefaultEditor>) -> usize {
+const SLASH_COMPLETIONS: &[&str] = &[
+    "/begin",
+    "/end",
+    "/cancel",
+    "/editor",
+    "/info",
+    "/quote",
+    "/history",
+    "/clear",
+    "/stdout",
+    "/stdout!",
+    "/identity",
+    "/ttl",
+    "/rescan",
+    "/status",
+    "/help",
+    "/quit",
+];
+
+const TTL_COMPLETIONS: &[&str] = &["10m", "1h", "6h", "24h", "7d", "30d"];
+
+struct PlicaHelper {
+    file_completer: FilenameCompleter,
+    identities: Vec<String>,
+}
+
+impl PlicaHelper {
+    fn new(identities: Vec<String>) -> Self {
+        Self {
+            file_completer: FilenameCompleter::new(),
+            identities,
+        }
+    }
+}
+
+impl Helper for PlicaHelper {}
+impl Highlighter for PlicaHelper {}
+impl Hinter for PlicaHelper {
+    type Hint = String;
+}
+impl Validator for PlicaHelper {}
+
+fn is_executable_entry(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "exe" | "cmd" | "bat" | "com"
+                )
+            })
+            .unwrap_or(false)
+    }
+}
+
+fn complete_path_executables(prefix: &str) -> Vec<Pair> {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let mut matches = BTreeSet::new();
+    let max_matches = 200usize;
+    for dir in std::env::split_paths(&path_var) {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Some(name_str) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name_str.starts_with('.') && !prefix.starts_with('.') {
+                continue;
+            }
+            let matched = {
+                #[cfg(windows)]
+                {
+                    name_str
+                        .to_ascii_lowercase()
+                        .starts_with(&prefix.to_ascii_lowercase())
+                }
+                #[cfg(not(windows))]
+                {
+                    name_str.starts_with(prefix)
+                }
+            };
+            if matched && is_executable_entry(&entry.path()) {
+                matches.insert(name_str);
+                if matches.len() >= max_matches {
+                    break;
+                }
+            }
+        }
+        if matches.len() >= max_matches {
+            break;
+        }
+    }
+    matches
+        .into_iter()
+        .map(|name| Pair {
+            display: name.clone(),
+            replacement: name,
+        })
+        .collect()
+}
+
+impl Completer for PlicaHelper {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        ctx: &Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        let prefix = &line[..pos];
+        let trimmed_start = prefix.len() - prefix.trim_start().len();
+        let rest = &prefix[trimmed_start..];
+        if !rest.starts_with('/') {
+            return Ok((pos, Vec::new()));
+        }
+
+        // 1. Completing the slash command itself (no whitespace after `/...` yet)
+        let Some(ws_rel) = rest.find(char::is_whitespace) else {
+            let pairs: Vec<Pair> = SLASH_COMPLETIONS
+                .iter()
+                .filter(|c| c.starts_with(rest))
+                .map(|&c| Pair {
+                    display: c.to_string(),
+                    replacement: c.to_string(),
+                })
+                .collect();
+            return Ok((trimmed_start, pairs));
+        };
+
+        let cmd = &rest[..ws_rel];
+        let after_cmd_ws = &rest[ws_rel..];
+        let arg_rel = after_cmd_ws.len() - after_cmd_ws.trim_start().len();
+        let arg_start = trimmed_start + ws_rel + arg_rel;
+        let arg = &prefix[arg_start..];
+
+        match cmd {
+            "/identity" | "/id" => {
+                if arg.contains(char::is_whitespace) {
+                    return Ok((pos, Vec::new()));
+                }
+                let pairs: Vec<Pair> = self
+                    .identities
+                    .iter()
+                    .filter(|id| id.starts_with(arg))
+                    .map(|id| Pair {
+                        display: id.clone(),
+                        replacement: id.clone(),
+                    })
+                    .collect();
+                Ok((arg_start, pairs))
+            }
+            "/ttl" | "/t" => {
+                if arg.contains(char::is_whitespace) {
+                    return Ok((pos, Vec::new()));
+                }
+                let pairs: Vec<Pair> = TTL_COMPLETIONS
+                    .iter()
+                    .filter(|t| t.starts_with(arg))
+                    .map(|&t| Pair {
+                        display: t.to_string(),
+                        replacement: t.to_string(),
+                    })
+                    .collect();
+                Ok((arg_start, pairs))
+            }
+            "/stdout" | "/stdout!" | "/o" | "/o!" => {
+                // Find the current shell command segment after the last `|`, `;`, or `&`
+                let seg_sep_end = arg.rfind(['|', ';', '&']).map(|i| i + 1).unwrap_or(0);
+                let after_sep = &arg[seg_sep_end..];
+                let seg_ws = after_sep.len() - after_sep.trim_start().len();
+                let seg_start = arg_start + seg_sep_end + seg_ws;
+                let seg = &prefix[seg_start..];
+
+                // First token of segment without path separator -> complete executables on $PATH
+                if !seg.contains(char::is_whitespace)
+                    && !seg.starts_with('.')
+                    && !seg.starts_with('~')
+                    && !seg.contains('/')
+                    && !seg.contains('\\')
+                {
+                    let pairs = complete_path_executables(seg);
+                    return Ok((seg_start, pairs));
+                }
+
+                // Arguments or explicit paths -> delegate current token to FilenameCompleter
+                let tok_rel = seg.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+                let tok_start = seg_start + tok_rel;
+                let tok = &prefix[tok_start..];
+                let (rel_start, pairs) = self.file_completer.complete(tok, tok.len(), ctx)?;
+                Ok((tok_start + rel_start, pairs))
+            }
+            _ => Ok((pos, Vec::new())),
+        }
+    }
+}
+
+fn terminal_width_from_editor(
+    rusty_editor: &mut Option<Editor<PlicaHelper, DefaultHistory>>,
+) -> usize {
     if let Some(rl) = rusty_editor.as_mut()
         && let Some((cols, _)) = rl.dimensions()
         && cols > 0
@@ -4071,5 +4317,56 @@ mod tests {
         assert_eq!(terminal_rows_for_text("alice > 和以为啊", 80), 1);
         assert_eq!(terminal_rows_for_text("alice > 和以为啊", 12), 2);
         assert_eq!(terminal_rows_for_text("line1\nline2", 80), 2);
+    }
+
+    #[test]
+    fn transient_timeout_and_stdout_empty_and_tab_completion() {
+        // 1. RelayClientError::Timeout is treated as a transient idle disconnect
+        let err: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(RelayClientError::Timeout("WAIT response"));
+        assert!(is_transient_idle_disconnect(err.as_ref()));
+
+        // 2. Empty STDOUT from a cleanly exiting command returns Ok(None), not Err
+        #[cfg(unix)]
+        let empty_cmd = "true";
+        #[cfg(not(unix))]
+        let empty_cmd = "rem";
+        assert_eq!(capture_command_stdout(empty_cmd).unwrap(), None);
+
+        // 3. Tab completion covers slash commands, /id aliases, /ttl presets, and /o file paths
+        let helper = PlicaHelper::new(vec!["alice".into(), "me".into(), "none".into()]);
+        let history = DefaultHistory::new();
+        let ctx = Context::new(&history);
+
+        let (start, pairs) = helper.complete("/ed", 3, &ctx).unwrap();
+        assert_eq!(start, 0);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].replacement, "/editor");
+
+        let (start, pairs) = helper.complete("/id a", 5, &ctx).unwrap();
+        assert_eq!(start, 4);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].replacement, "alice");
+
+        let (start, pairs) = helper.complete("/ttl 2", 6, &ctx).unwrap();
+        assert_eq!(start, 5);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].replacement, "24h");
+
+        let tmp = std::env::temp_dir().join(format!("plica-comp-{}", current_unix_us()));
+        fs::create_dir_all(&tmp).unwrap();
+        let target_file = tmp.join("hello_xhx.txt");
+        fs::write(&target_file, b"hi").unwrap();
+        let line = format!("/o capsa put {}/hel", tmp.display());
+        let (start, pairs) = helper.complete(&line, line.len(), &ctx).unwrap();
+        assert!(start <= line.len());
+        assert!(
+            pairs
+                .iter()
+                .any(|p| p.replacement.ends_with("hello_xhx.txt")),
+            "expected filename completion for hello_xhx.txt, got: {:?}",
+            pairs.iter().map(|p| &p.replacement).collect::<Vec<_>>()
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -1962,7 +1962,7 @@ async fn round9_audit_regressions_piped_input_exit_codes_permanent_wire_error_an
         &RelayClientError::Wire(WireError::Eof)
     ));
     assert!(!RelayConnection::is_permanent_error(
-        &RelayClientError::Timeout
+        &RelayClientError::Timeout("tcp connect")
     ));
     assert!(!RelayConnection::is_permanent_error(
         &RelayClientError::RelayError {

@@ -171,7 +171,7 @@ At startup and in `/status`, `plica` prints your exact access level to STDERR:
 | `/begin [marker]` | `/b` | Start multiline draft; finish with `/end` (or exact custom `marker`, e.g. `/b EOF`) |
 | `/cancel` | `/c` | Discard current default multiline draft |
 | `/editor` | `/edit`, `/e` | Edit current draft in your configured editor (`config.toml` → `$VISUAL` → `$EDITOR` → `vi`; disabled in `--memory`) |
-| `/stdout <cmd>` | `/o` | Run local command (TTY default; requires `--allow-stdout-cmd` on pipes), preview redacted output, load into multiline draft |
+| `/stdout <cmd>` | `/o` | Run local command (TTY default; requires `--allow-stdout-cmd` on pipes), preview redacted output, load into multiline draft (empty stdout on exit 0 prints a neutral notice instead of an error) |
 | `/stdout! <cmd>` | `/o!` | Run local command and send STDOUT immediately (skips preview) |
 | `/quote [N\|id]` | `/qt` | Load the `N`-th recent message (default `1`) or `message_id` prefix as `> <12-hex-fp>:` quote block into multiline buffer |
 | `/info [N\|id]` | `/i` | Inspect full metadata (message ID, full sender ID, timestamps, byte length) |
@@ -181,6 +181,8 @@ At startup and in `/status`, `plica` prints your exact access level to STDERR:
 | `/ttl <duration>` | `/t` | Change message TTL (e.g., `30m`, `24h`, `7d`, `30d`) |
 | `/rescan` | `/r` | Reset read cursor to `0` and rescan Relay (keeps deduplication) |
 | `/quit` | `/q` | Close session cleanly |
+
+**Tab completion (TTY)**: Press `Tab` to complete `/` commands, `/id` local identity aliases, `/ttl` duration presets, and after `/o` / `/stdout` both `$PATH` executables (including after `|` pipes) and local file/directory paths.
 
 **Escaping leading slashes**: In normal mode, `//foo` sends `/foo` literally. To paste raw logs or code that may contain `/end`, `/cancel`, or `/editor`, start a verbatim block with a custom marker such as `/b EOF` (even `/b /end` treats `/end` as a pure literal terminator without enabling `/cancel` or `/editor`).
 
