@@ -58,6 +58,7 @@ pub struct ConfigFile {
     pub poll_max_secs: Option<u64>,
     pub open_history_lines: Option<usize>,
     pub editor: Option<String>,
+    pub keystore: Option<String>,
     pub allowed_relays: Vec<String>,
     pub relays: HashMap<String, RelayEndpointConfig>,
 }

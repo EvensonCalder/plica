@@ -57,22 +57,29 @@ jobs:
             os: macos-latest
             archive: tar.gz
             cross: false
+            musl: false
           - target: x86_64-apple-darwin
             os: macos-latest
             archive: tar.gz
             cross: true
-          - target: x86_64-unknown-linux-gnu
+            musl: false
+          - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
             archive: tar.gz
             cross: false
-          - target: aarch64-unknown-linux-gnu
+            musl: true
+            rustflags_env: CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS
+          - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             archive: tar.gz
             cross: false
+            musl: true
+            rustflags_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
             cross: false
+            musl: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -83,20 +90,51 @@ jobs:
         run: choco install nasm -y --no-progress
 
       - name: Install Rust toolchain
+        if: ${{ !matrix.musl }}
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
+        if: ${{ !matrix.musl }}
         with:
           key: ${{ matrix.target }}
 
       - name: Run tests (native targets)
-        if: ${{ !matrix.cross }}
+        if: ${{ !matrix.cross && !matrix.musl }}
         run: cargo test --workspace --locked
 
       - name: Build release binaries
+        if: ${{ !matrix.musl }}
         run: cargo build --release --bins --locked --target ${{ matrix.target }}
+
+      - name: Test and build static Linux musl binaries (Alpine container)
+        if: ${{ matrix.musl }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
+          docker run --rm \
+            -v "${PWD}:/work" \
+            -w /work \
+            -e "${{ matrix.rustflags_env }}=-C target-feature=+crt-static" \
+            -e "TARGET=${{ matrix.target }}" \
+            -e "HOST_UID=${HOST_UID}" \
+            -e "HOST_GID=${HOST_GID}" \
+            rust:alpine sh -euxc '
+              trap "chown -R \"${HOST_UID}:${HOST_GID}\" target 2>/dev/null || true" EXIT
+              apk add --no-cache musl-dev gcc cmake make perl file
+              cargo test --workspace --locked --target "${TARGET}"
+              cargo build --release --bins --locked --target "${TARGET}"
+              file "target/${TARGET}/release/plica" "target/${TARGET}/release/plica-relay" "target/${TARGET}/release/capsa"
+            '
+          # Verify static binaries run cleanly on host glibc Linux with zero shared-library deps
+          for bin in plica plica-relay capsa; do
+            BIN_PATH="target/${{ matrix.target }}/release/${bin}"
+            file "${BIN_PATH}" | grep -E "static(-pie)? linked"
+            "${BIN_PATH}" --version
+          done
 
       - name: Package Unix tarball
         if: matrix.archive == 'tar.gz'

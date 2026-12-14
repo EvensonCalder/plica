@@ -16,11 +16,27 @@ use tokio::sync::Notify;
 /// Per-line cap when scanning piped STDIN for `capsa://` URIs (prevents OOM on malicious/binary streams).
 const MAX_STDIN_SCAN_LINE_BYTES: usize = 1024 * 1024;
 
+const CAPSA_AFTER_HELP: &str = "\
+Examples:
+  capsa put ./archive.tar.gz -t 2h                    Upload a file and print its capsa:// URI
+  cat report.log | capsa put -n report.log            Stream STDIN into an encrypted drop
+  echo \"$URI\" | capsa info                            Inspect filename/size/SHA-256 without downloading
+  echo \"$URI\" | capsa get -O ./downloads              Download into ./downloads/<manifest-name>
+  echo \"$URI\" | capsa get -o ./out.bin                Download to an exact path (atomic verify)
+  plica log family | capsa get --all -O ./downloads   Extract & download all capsa:// URIs from chat log
+  capsa put sample.txt | capsa get | grep ERROR       End-to-end encrypted pipe
+
+Config & security:
+  Reads default_relay, default_ttl, max_pow_attempts, allowed_relays, and [relays.<ep>].pin
+  from ~/.plica/config.toml (or $PLICA_HOME/config.toml). Pass URIs via STDIN to keep the
+  256-bit secret key out of shell history and process argv.";
+
 #[derive(Parser)]
 #[command(
     name = "capsa",
     version,
-    about = "Encrypted ephemeral file-drop CLI on Relay V1 (256-bit random URI key, streaming AEAD)"
+    about = "Encrypted ephemeral file-drop CLI on Relay V1 (256-bit random URI key, streaming AEAD)",
+    after_help = CAPSA_AFTER_HELP
 )]
 struct Cli {
     #[command(subcommand)]
@@ -30,6 +46,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Encrypt and upload a file (or STDIN) to a Relay; prints the `capsa://` URI to STDOUT
+    #[command(
+        after_help = "Examples:\n  capsa put ./photo.png -R relay.example:7443 -t 24h\n  tar czf - ./dir | capsa put -n backup.tar.gz -t 1h"
+    )]
     Put {
         /// File to upload (omit or pass '-' to read from STDIN)
         file: Option<PathBuf>,
@@ -53,6 +72,9 @@ enum Commands {
         allow_relay: Vec<String>,
     },
     /// Download, decrypt, and verify a `capsa://` URI (or extract URI(s) from piped STDIN such as `plica log`)
+    #[command(
+        after_help = "Examples:\n  echo \"$URI\" | capsa get -O ./downloads\n  echo \"$URI\" | capsa get -o ./exact.bin --force\n  plica log family | capsa get --all -O ./downloads --pinned-only\n  echo \"$URI\" | capsa get | tar xzf -"
+    )]
     Get {
         /// `capsa://` URI (omit or pass '-' to read from STDIN, avoiding shell history/argv exposure)
         uri: Option<String>,
@@ -97,6 +119,9 @@ enum Commands {
         raw: bool,
     },
     /// Fetch encrypted manifest metadata (`DIR_BACKWARD` bounded probe, never prints secret key URI)
+    #[command(
+        after_help = "Examples:\n  echo \"$URI\" | capsa info\n  plica log family | capsa info --all"
+    )]
     Info {
         /// `capsa://` URI (omit or pass '-' to extract from STDIN)
         uri: Option<String>,

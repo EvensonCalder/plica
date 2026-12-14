@@ -17,6 +17,8 @@ pub enum KeyStoreError {
         "keystore namespace mismatch: credential stored in namespace '{expected}', active namespace is '{actual}'"
     )]
     NamespaceMismatch { expected: String, actual: String },
+    #[error("invalid keystore setting '{0}': expected 'keychain' (default) or 'file'")]
+    InvalidConfig(String),
 }
 
 /// Abstract secret storage backend for private seeds (OS Keychain by default, or file backend for headless/tests).
@@ -112,6 +114,19 @@ impl OsKeychainStore {
     }
 }
 
+fn map_keyring_error(err: keyring::Error) -> KeyStoreError {
+    if matches!(err, keyring::Error::NoDefaultStore) {
+        let detail = match keyring::Entry::store_status() {
+            Err(cause) => cause.to_string(),
+            Ok(()) => err.to_string(),
+        };
+        return KeyStoreError::Keychain(format!(
+            "OS keychain unavailable ({detail}); on headless Linux without a Secret Service daemon (e.g. gnome-keyring), set `keystore = \"file\"` in ~/.plica/config.toml or `PLICA_KEYSTORE=file`"
+        ));
+    }
+    KeyStoreError::Keychain(err.to_string())
+}
+
 impl KeyStore for OsKeychainStore {
     fn backend_id(&self) -> &'static str {
         "os-keychain"
@@ -123,20 +138,16 @@ impl KeyStore for OsKeychainStore {
 
     fn put_secret(&self, account: &str, secret: &[u8]) -> Result<(), KeyStoreError> {
         let scoped = self.scoped_account(account);
-        let entry = keyring::Entry::new(&self.service, &scoped)
-            .map_err(|e| KeyStoreError::Keychain(e.to_string()))?;
+        let entry = keyring::Entry::new(&self.service, &scoped).map_err(map_keyring_error)?;
         let mut encoded = hex::encode(secret);
-        let res = entry
-            .set_password(&encoded)
-            .map_err(|e| KeyStoreError::Keychain(e.to_string()));
+        let res = entry.set_password(&encoded).map_err(map_keyring_error);
         encoded.zeroize();
         res
     }
 
     fn get_secret(&self, account: &str) -> Result<Option<Vec<u8>>, KeyStoreError> {
         let scoped = self.scoped_account(account);
-        let entry = keyring::Entry::new(&self.service, &scoped)
-            .map_err(|e| KeyStoreError::Keychain(e.to_string()))?;
+        let entry = keyring::Entry::new(&self.service, &scoped).map_err(map_keyring_error)?;
         match entry.get_password() {
             Ok(mut encoded) => {
                 let decoded = hex::decode(encoded.trim()).map_err(|_| KeyStoreError::Corrupted);
@@ -144,18 +155,17 @@ impl KeyStore for OsKeychainStore {
                 Ok(Some(decoded?))
             }
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(KeyStoreError::Keychain(e.to_string())),
+            Err(e) => Err(map_keyring_error(e)),
         }
     }
 
     fn delete_secret_checked(&self, account: &str) -> Result<bool, KeyStoreError> {
         let scoped = self.scoped_account(account);
-        let entry = keyring::Entry::new(&self.service, &scoped)
-            .map_err(|e| KeyStoreError::Keychain(e.to_string()))?;
+        let entry = keyring::Entry::new(&self.service, &scoped).map_err(map_keyring_error)?;
         match entry.delete_credential() {
             Ok(()) => Ok(true),
             Err(keyring::Error::NoEntry) => Ok(false),
-            Err(e) => Err(KeyStoreError::Keychain(e.to_string())),
+            Err(e) => Err(map_keyring_error(e)),
         }
     }
 }
@@ -221,16 +231,30 @@ impl KeyStore for FileKeyStore {
     }
 }
 
-/// Open the configured default keystore (OS Keychain namespaced by `home_dir`, unless `PLICA_KEYSTORE=file`).
-pub fn open_default_keystore(home_dir: &Path) -> Result<Box<dyn KeyStore>, KeyStoreError> {
-    if std::env::var("PLICA_KEYSTORE")
-        .map(|v| v.eq_ignore_ascii_case("file"))
-        .unwrap_or(false)
-    {
-        Ok(Box::new(FileKeyStore::new(home_dir.join("keys"))?))
-    } else {
-        Ok(Box::new(OsKeychainStore::new("plica", home_dir)))
+/// Open the configured keystore using clear precedence:
+/// 1. `PLICA_KEYSTORE` environment variable (if set and non-empty),
+/// 2. `keystore` in `~/.plica/config.toml` (`"keychain"` / `"os-keychain"` or `"file"`),
+/// 3. OS Keychain (`"keychain"`) by default.
+///
+/// Rejects unknown values explicitly instead of silently falling back to another backend.
+pub fn open_configured_keystore(
+    home_dir: &Path,
+    config_keystore: Option<&str>,
+) -> Result<Box<dyn KeyStore>, KeyStoreError> {
+    let env_val = std::env::var("PLICA_KEYSTORE").ok();
+    let env_trimmed = env_val.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let cfg_trimmed = config_keystore.map(str::trim).filter(|s| !s.is_empty());
+    let selected = env_trimmed.or(cfg_trimmed).unwrap_or("keychain");
+    match selected.to_ascii_lowercase().as_str() {
+        "file" => Ok(Box::new(FileKeyStore::new(home_dir.join("keys"))?)),
+        "keychain" | "os-keychain" => Ok(Box::new(OsKeychainStore::new("plica", home_dir))),
+        _ => Err(KeyStoreError::InvalidConfig(selected.to_string())),
     }
+}
+
+/// Open the default keystore (respects `PLICA_KEYSTORE`, otherwise OS Keychain).
+pub fn open_default_keystore(home_dir: &Path) -> Result<Box<dyn KeyStore>, KeyStoreError> {
+    open_configured_keystore(home_dir, None)
 }
 
 pub fn identity_secret_account(identity_id_hex: &str) -> String {

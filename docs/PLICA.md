@@ -299,7 +299,7 @@ Relay `sequence` defines per-Relay storage order; `timestamp` is sender-declared
 
 Continuous reception RECOMMENDS a two-phase **`READ` catch-up + `WAIT` long-poll** loop clamped to `PARAMS` limits:
 1. Catch up via forward `READ` (budget `min(32 KiB, max_read_budget)`) until `BOUNDARY`.
-2. At `BOUNDARY`, issue paid `WAIT(locator, cursor, min(default_wait_secs, max_wait_duration))` (recommended 300–600 s with TCP Keepalive). On `WAKE`, run `READ`; on `TIMEOUT`, immediately start the next `WAIT` without an extra empty `READ`.
+2. At `BOUNDARY`, issue paid `WAIT(locator, cursor, min(default_wait_secs, max_wait_duration))` (default `45 s` with `25 s` TCP Keepalive so NAT/proxy idle timeouts stay refreshed). On `WAKE`, run `READ`; on `TIMEOUT`, immediately start the next `WAIT` without an extra empty `READ`. On routine transient idle EOF/reset disconnects, the interactive receive loop reconnects transparently without corrupting the TTY prompt.
 3. If `wait_cost` exceeds local PoW budget or Relay returns `BUSY`/`LIMIT`, degrade to low-cost **`READ(budget=1)` probing**: sleep with backoff on `BOUNDARY` (periodically retrying `WAIT` after consecutive idle probes), and expand budget only upon receiving `NEED_BUDGET`.
 
 Use separate TLS connections for concurrent sending and receiving.
@@ -360,10 +360,10 @@ MessageArchives:
     (RoomID, MessageDigest) -> (VerifiedPlaintext, timestamp, received_at)
 ```
 
-- **Private keys**: Stored by default in the OS keystore (macOS Keychain, Linux Secret Service, Windows Credential Manager) namespaced by a hash of canonical `PLICA_HOME` and tracked in SQLite via `keystore_backend` + `keystore_namespace`. For headless servers or automated tests, `PLICA_KEYSTORE=file` writes hex seeds under `keys/` (`0700` dir, atomic `0600` files on Unix; Windows relies on parent directory ACLs—use OS Credential Manager in production). Access, deletion and recovery must reject mismatched OS credential namespaces.
-- **State database (`~/.plica/state.db`, SQLite WAL)**: Single source of truth for public key metadata, local contacts (name, optional preferred Relay and TTL), cursors, and verified messages (`timestamp`, `received_at`, raw `Plaintext`).
-- **Software configuration (`~/.plica/config.toml`)**: Global software preferences only (`default_relay`, `default_ttl`, `default_identity`, `allowed_relays`, `[relays."<endpoint>"].pin`, `default_wait_secs`, `max_pow_attempts`, polling backoff bounds, `open_history_lines` defaulting to `5`, `editor`). Never mixes contact or room entries.
-- **TSV pipe interface**: `plica open`, `plica log`, `plica contact list`, `plica identity list`, and `plica room list` emit stable tab-separated columns for UNIX pipelines (`grep`, `awk`, `cut`, `capsa`). Local contacts are purely client-local views and are never shared with Relays or peers.
+- **Private keys**: Stored by default in the OS keystore (macOS Keychain, Linux Secret Service, Windows Credential Manager) namespaced by a hash of canonical `PLICA_HOME` and tracked in SQLite via `keystore_backend` + `keystore_namespace`. For headless servers or automated tests, set `keystore = "file"` in `~/.plica/config.toml` or `PLICA_KEYSTORE=file` (env overrides config) to write hex seeds under `keys/` (`0700` dir, atomic `0600` files on Unix; Windows relies on parent directory ACLs—use OS Credential Manager in production). Access, deletion and recovery must reject mismatched OS credential namespaces.
+- **State database (`~/.plica/state.db`, SQLite WAL)**: Single source of truth for public key metadata, per-target local metadata (alias, optional preferred Relay and TTL), cursors, and verified messages (`timestamp`, `received_at`, raw `Plaintext`).
+- **Software configuration (`~/.plica/config.toml`)**: Global software preferences only (`default_relay`, `default_ttl`, `default_identity`, `keystore`, `allowed_relays`, `[relays."<endpoint>"].pin`, `default_wait_secs`, `max_pow_attempts`, polling backoff bounds, `open_history_lines` defaulting to `5`, `editor`). Never mixes target/room entries.
+- **TSV pipe interface**: `plica open`, `plica log`, and `plica ls` emit stable tab-separated columns when piped (or with `--tsv`) for UNIX pipelines (`grep`, `awk`, `cut`, `capsa`). Local aliases and per-target metadata are purely client-local views and are never shared with Relays or peers.
 
 ### 13.2 Persistent Mode
 
@@ -473,21 +473,18 @@ In non-interactive piped mode (`!stdin.is_terminal()`), any input error (invalid
 ### 14.4 Commands
 
 ```text
-plica identity new
-plica identity list
-plica identity import <file|->
-plica identity export <id> [--private]
-plica identity remove <id> [--yes]
+plica identity|id new [name] [-R|--relay <host:port>] [-t|--ttl <duration>]
+plica identity|id remove|rm <id> [--yes]
 
-plica room new
-plica room list
-plica room import <file|->
-plica room export <id> [--private]
-plica room remove <id> [--yes]
+plica room new [name] [-R|--relay <host:port>] [-t|--ttl <duration>]
+plica room remove|rm <id> [--yes]
 
-plica contact list
-plica contact set <id> <name> [--relay <host:port>] [--ttl <duration>]
-plica contact remove <id>
+plica ls|list [-i|--identities | -r|--rooms] [--tsv | --pretty]
+plica import <file|-> [name] [-R|--relay <host:port>] [-t|--ttl <duration>]
+plica export <target> [--private] [-i|--identity | -r|--room]
+plica set <target> [name] [-R|--relay <host:port>] [-t|--ttl <duration>]
+          [--clear-name] [--clear-relay] [--clear-ttl] [-i|--identity | -r|--room]
+plica rename <target> <new-name> [-i|--identity | -r|--room]
 
 plica send [target] [identity] [-r|--room <id>] [--to <id>]
            [-i|--identity <id>] [-R|--relay <host:port>] [-t|--ttl <duration>] [-m|--memory]
@@ -506,7 +503,7 @@ plica archive import <file>
 plica-relay serve
 ```
 
-Target and identity selectors accept full 64-char hex IDs, unique short hex prefixes (`>= 4` chars), or local contact names; the union of contact-name matches and hex-prefix matches MUST resolve unambiguously to a single entity. Normal private key removal requires confirmation, checks persisted `keystore_backend` and `keystore_namespace`, and verifies the stored seed matches the DB public key before deleting.
+When piped (or passed `--tsv`), `plica ls` emits canonical 6-column TSV: `<kind>\t<id>\t<role>\t<alias>\t<relay>\t<ttl>` (`kind` is `identity` or `room`, `role` is `private`/`public` or `read-write`/`send-only`, unset fields are `-`). Target and identity selectors accept full 64-char hex IDs, unique short hex prefixes (`>= 4` chars), or local aliases; the union of alias matches and hex-prefix matches MUST resolve unambiguously to a single entity. Normal private key removal requires confirmation, checks persisted `keystore_backend` and `keystore_namespace`, and verifies the stored seed matches the DB public key before deleting.
 
 ## 15. Performance and Resource Cost
 

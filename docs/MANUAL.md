@@ -50,9 +50,8 @@ The Windows x64 build includes all three programs. It uses the same V1 encryptio
 
 | Concept | What It Is | How You Use It |
 | --- | --- | --- |
-| **Identity** | Your ML-DSA-65 signing key pair + personal ML-KEM-768 **Inbox** key pair | Signs outgoing messages; its public card lets others verify your messages and send bootstrap messages to your personal inbox |
-| **Room** | An ML-KEM-768 key pair (`RoomID` = SHA-256 of public key) | Anyone with the **public key** can send; anyone with the **private key** can decrypt and read |
-| **Contact** | Local-only label in `state.db` mapping an ID to a name, optional Relay, and optional TTL | Lets you type `plica family me` instead of 64-char hex IDs; never sent over the network |
+| **Identity** | Your ML-DSA-65 signing key pair + personal ML-KEM-768 **Inbox** key pair | Signs outgoing messages; its public card lets others verify your messages and send direct messages to your personal inbox (`plica send bob me` / `plica me`) |
+| **Room** | An ML-KEM-768 key pair (`RoomID` = SHA-256 of public key) | Anyone with the **public key** can send; anyone with the **private key** can decrypt and read (`plica family me`) |
 | **Relay** | Content-blind PoW-priced temporary storage server (`plica-relay`) | Holds encrypted envelopes for a requested TTL; switch Relays freely without changing keys |
 | **`capsa`** | Companion encrypted ephemeral file-drop CLI | Encrypts files/streams with a random 256-bit key, uploads to a Relay, and emits a `capsa://` URI |
 
@@ -60,34 +59,42 @@ The Windows x64 build includes all three programs. It uses the same V1 encryptio
 
 ## 3. Getting Started: First Conversation
 
-### Step 1: Create Your Identity and Label It
+### Step 1: Create Your Identity
 
 ```sh
-plica identity new
-# Prints your 64-char hex IdentityID and InboxRoomID
-plica contact set <your-identity-id> me
+plica id new me
+# Creates your Identity, labels it `me`, and prints its 64-char hex IdentityID
 ```
 
 Export your public card (safe to share publicly):
 
 ```sh
-plica identity export me > me.pub.key
+plica export me > me.pub.key
 ```
 
 ### Step 2: Import a Friend's Public Card
 
-After receiving `bob.pub.key` out of band (and verifying the `IdentityID` and `InboxRoomID` fingerprints):
+After receiving `bob.pub.key` out of band (and verifying the `IdentityID` fingerprint):
 
 ```sh
-plica identity import bob.pub.key
-plica contact set <bob-identity-id> bob
+plica import bob.pub.key bob
 ```
+
+`plica import` automatically detects whether the armor file is an Identity or Room (public or private) and optionally assigns a local alias, default Relay (`-R`), and default TTL (`-t`).
 
 ### Step 3: Create a Shared Room and Share Its Key
 
 ```sh
-plica room new
-plica contact set <room-id> family --relay 'relay.example.com:7443'
+plica room new family -R 'relay.example.com:7443'
+```
+
+Inspect all local Identities and Rooms at any time with `plica ls` (pretty overview on a TTY, 6-column TSV `<kind>\t<id>\t<role>\t<alias>\t<relay>\t<ttl>` when piped):
+
+```sh
+plica ls
+# Update an alias or per-target Relay/TTL later:
+plica rename family home
+plica set home -R 'relay.example.com:7443' -t 7d
 ```
 
 The Room private key gives its holder access to all retained messages in this Room. Verify Bob's encryption key independently. In Bash, use GnuPG with Bob's verified full OpenPGP fingerprint in `BOB_GPG_FINGERPRINT`. The following pipeline writes only encrypted output. Check that it succeeded before sharing the file.
@@ -95,19 +102,18 @@ The Room private key gives its holder access to all retained messages in this Ro
 ```bash
 set -o pipefail
 umask 077
-plica room export family --private |
+plica export family --private |
   gpg --encrypt --recipient "$BOB_GPG_FINGERPRINT" --output family.plica.gpg
 ```
 
-Deliver `family.plica.gpg` over an authenticated channel. Bob can import directly from stdin. Compare the resulting RoomID with the sender over an independent trusted channel before use.
+Deliver `family.plica.gpg` over an authenticated channel. Bob can import directly from stdin and label/bind the Relay in one command. Compare the resulting RoomID with the sender over an independent trusted channel before use.
 
 ```bash
 set -o pipefail
-gpg --decrypt family.plica.gpg | plica room import -
-plica contact set <room-id> family --relay 'relay.example.com:7443'
+gpg --decrypt family.plica.gpg | plica import - family -R 'relay.example.com:7443'
 ```
 
-Both `identity import -` and `room import -` accept one bounded armored credential. Avoid redirecting `--private` into an ordinary file. The shell creates that file with its own permissions. On Unix, private export refuses a regular stdout file with group or other permissions.
+`plica import -` accepts one bounded armored credential. Avoid redirecting `plica export --private` into an ordinary file. The shell creates that file with its own permissions. On Unix, private export refuses a regular stdout file with group or other permissions.
 
 **History and replay.** Sending a raw key as an inbox message can put it in plaintext history and archives on either side. `--memory` keeps this session's messages and cursor in RAM. A later persistent session or rescan can fetch and store the same message while the Relay retains it. Terminal recordings and downstream programs can also retain it.
 
@@ -305,7 +311,7 @@ plica log family --by-received -n 10 | capsa get \
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PLICA_HOME` | `~/.plica` | Directory storing `config.toml`, `state.db`, `locks/`, and (for file keystore) `keys/` |
-| `PLICA_KEYSTORE` | OS Keychain | Set to `file` for headless use or tests. Hex seeds under `$PLICA_HOME/keys/` use mode `0600` on Unix and inherited ACLs on Windows. |
+| `PLICA_KEYSTORE` | `config.toml` `keystore`, else OS Keychain | Overrides `config.toml`. Set to `file` for headless servers/containers or tests, or `keychain` for the OS keystore. Hex seeds under `$PLICA_HOME/keys/` use mode `0600` on Unix and inherited ACLs on Windows. |
 
 ### `~/.plica/config.toml`
 
@@ -315,7 +321,8 @@ Both `plica` and `capsa` share `~/.plica/config.toml`:
 default_relay = "relay.example.com:7443"
 default_ttl = "30d"
 default_identity = "me"              # Optional default identity (name, short fp, or 64-hex)
-default_wait_secs = 300              # 0 disables WAIT long-polling and uses READ(budget=1)
+keystore = "keychain"                # "keychain" (default) or "file" (for headless Linux/servers); overridden by PLICA_KEYSTORE
+default_wait_secs = 45               # 0 disables WAIT long-polling and uses READ(budget=1)
 max_pow_attempts = 50000000          # Per-request PoW attempt ceiling
 poll_min_secs = 2
 poll_max_secs = 60
@@ -342,15 +349,15 @@ pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 Exported keys are **unencrypted** ASCII armor—encrypt them with `gpg` or `age` before storing off-device:
 
 ```sh
-plica identity export me --private | gpg -c > me.priv.key.gpg
-plica room export family --private | gpg -c > family.priv.key.gpg
+plica export me --private | gpg -c > me.priv.key.gpg
+plica export family --private | gpg -c > family.priv.key.gpg
 ```
 
 Deleting local keys:
 
 ```sh
-plica identity remove <id> --yes
-plica room remove <id> --yes
+plica id rm <id> --yes
+plica room rm <id> --yes
 ```
 
 Copying a profile does not transfer OS credentials. Export encrypted backups from the original `PLICA_HOME`, then import into a fresh profile at the destination. A different OS credential namespace blocks loading, deleting and recovering the original profile's secrets.

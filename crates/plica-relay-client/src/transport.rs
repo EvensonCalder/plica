@@ -142,8 +142,8 @@ pub fn cert_sha256_pin(cert_der: &[u8]) -> [u8; 32] {
 pub fn configure_tcp_keepalive(stream: &TcpStream) {
     let sock = SockRef::from(stream);
     let keepalive = TcpKeepalive::new()
-        .with_time(Duration::from_secs(60))
-        .with_interval(Duration::from_secs(15));
+        .with_time(Duration::from_secs(25))
+        .with_interval(Duration::from_secs(10));
     let _ = sock.set_tcp_keepalive(&keepalive);
     let _ = stream.set_nodelay(true);
 }

@@ -72,7 +72,8 @@ fn sync_dir_best_effort(dir: &Path) -> std::io::Result<()> {
 #[command(
     name = "plica-relay",
     version,
-    about = "Relay V1 PoW-priced ephemeral byte storage server"
+    about = "Relay V1 PoW-priced ephemeral byte storage server",
+    after_help = "Examples:\n  plica-relay serve --listen 0.0.0.0:7443 --db /var/lib/plica-relay/relay.db --max-disk-mb 4096\n  plica-relay serve --listen 127.0.0.1:7443 --cert fullchain.pem --key privkey.pem\n\nRun `plica-relay serve -h` for all storage, TLS, pricing, and quota flags."
 )]
 struct Cli {
     #[command(subcommand)]

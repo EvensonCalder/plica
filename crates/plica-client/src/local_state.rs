@@ -21,6 +21,8 @@ const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages
     (room_id, message_digest, message_id, identity_id, timestamp_us, received_at_us, text_utf8, raw_plaintext)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
 
+pub type ValidatedTargetMetadata = (Option<String>, Option<String>, Option<String>);
+
 #[derive(Debug, Error)]
 pub enum StateError {
     #[error("SQLite error: {0}")]
@@ -1389,9 +1391,122 @@ impl LocalState {
         })?;
         for row in rows {
             let (id, name, relay, ttl) = row?;
-            book.set_full(&id, &name, relay, ttl)?;
+            let alias = if name.is_empty() {
+                None
+            } else {
+                Some(name.as_str())
+            };
+            book.set_metadata(&id, alias, relay, ttl)?;
         }
         Ok(book)
+    }
+
+    /// Validate optional alias / relay / TTL values before mutating local state.
+    pub fn validate_target_metadata_inputs(
+        name: Option<&str>,
+        relay: Option<&str>,
+        ttl: Option<&str>,
+    ) -> Result<ValidatedTargetMetadata, StateError> {
+        let valid_name = match name {
+            Some(n) => {
+                plica_protocol::validate_alias(n)
+                    .map_err(|e| StateError::Config(ConfigError::InvalidAlias(e.to_string())))?;
+                if n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(StateError::Config(ConfigError::InvalidAlias(
+                        "alias cannot be a 64-character hex string (reserved for full IDs)".into(),
+                    )));
+                }
+                Some(n.to_owned())
+            }
+            None => None,
+        };
+        let normalized_relay = match relay {
+            Some(r) => {
+                let (ep, pin_opt) = plica_relay_client::split_relay_and_pin(r)
+                    .map_err(|e| StateError::Config(ConfigError::InvalidRelay(e)))?;
+                Some(match pin_opt {
+                    Some(p) => format!("{ep}#{}", hex::encode(p)),
+                    None => ep,
+                })
+            }
+            None => None,
+        };
+        let valid_ttl = match ttl {
+            Some(t) => {
+                parse_duration_secs(t)?;
+                Some(t.trim().to_owned())
+            }
+            None => None,
+        };
+        Ok((valid_name, normalized_relay, valid_ttl))
+    }
+
+    /// Update any subset of `(name, relay, ttl)` metadata on a local Identity or Room.
+    ///
+    /// - `None`: preserve existing value
+    /// - `Some(None)`: clear value
+    /// - `Some(Some(v))`: validate and set value
+    ///
+    /// Deletes the metadata row automatically if all three fields become empty/unset.
+    pub fn update_target_metadata(
+        &self,
+        id_hex: &str,
+        name: Option<Option<&str>>,
+        relay: Option<Option<&str>>,
+        ttl: Option<Option<&str>>,
+    ) -> Result<(), StateError> {
+        if id_hex.len() != 64
+            || !id_hex
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(StateError::Config(ConfigError::InvalidAlias(
+                "ID must be 64-char lowercase hex".into(),
+            )));
+        }
+        let (valid_name, normalized_relay, valid_ttl) =
+            Self::validate_target_metadata_inputs(name.flatten(), relay.flatten(), ttl.flatten())?;
+
+        let existing: Option<(String, Option<String>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT name, relay, ttl FROM contacts WHERE target_id = ?1",
+                params![id_hex],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+
+        let final_name = match name {
+            Some(Some(_)) => valid_name.unwrap_or_default(),
+            Some(None) => String::new(),
+            None => existing.as_ref().map(|e| e.0.clone()).unwrap_or_default(),
+        };
+        let final_relay = match relay {
+            Some(Some(_)) => normalized_relay,
+            Some(None) => None,
+            None => existing.as_ref().and_then(|e| e.1.clone()),
+        };
+        let final_ttl = match ttl {
+            Some(Some(_)) => valid_ttl,
+            Some(None) => None,
+            None => existing.and_then(|e| e.2),
+        };
+
+        if final_name.is_empty() && final_relay.is_none() && final_ttl.is_none() {
+            self.conn
+                .execute("DELETE FROM contacts WHERE target_id = ?1", params![id_hex])?;
+            return Ok(());
+        }
+
+        self.conn.execute(
+            "INSERT INTO contacts (target_id, name, relay, ttl) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(target_id) DO UPDATE SET
+               name = excluded.name,
+               relay = excluded.relay,
+               ttl = excluded.ttl",
+            params![id_hex, final_name, final_relay, final_ttl],
+        )?;
+        Ok(())
     }
 
     pub fn set_contact(

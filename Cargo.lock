@@ -393,7 +393,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "capsa"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1522,7 +1522,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plica-client"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "clap",
  "hex",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "plica-pow"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "cc",
  "hex",
@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "plica-protocol"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "plica-relay"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "cc",
  "clap",
@@ -1597,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "plica-relay-client"
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 dependencies = [
  "hex",
  "plica-pow",

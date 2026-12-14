@@ -1224,7 +1224,7 @@ async fn round6_audit_regressions_rfc3339_readonly_archive_verbatim_eof_empty_ap
     let empty_home = base.join("never-created");
     let bin = env!("CARGO_BIN_EXE_plica");
     let list_out = Command::new(bin)
-        .args(["room", "list"])
+        .args(["ls"])
         .env("PLICA_HOME", &empty_home)
         .env("PLICA_KEYSTORE", "file")
         .output()
@@ -1233,7 +1233,7 @@ async fn round6_audit_regressions_rfc3339_readonly_archive_verbatim_eof_empty_ap
     assert!(list_out.status.success());
     assert!(
         !empty_home.exists(),
-        "read-only `plica room list` must not create PLICA_HOME or state.db"
+        "read-only `plica ls` must not create PLICA_HOME or state.db"
     );
 
     // 3. `start_relay` library entry MUST reject impossible quota config directly

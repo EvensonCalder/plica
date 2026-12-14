@@ -9,6 +9,7 @@ use plica_protocol::{
 };
 use plica_relay_client::wire::{
     DIR_FORWARD, READ_STATUS_BOUNDARY, READ_STATUS_MORE, READ_STATUS_NEED_BUDGET, ServerLimits,
+    WireError,
 };
 use rustyline::error::ReadlineError;
 use rustyline::{DefaultEditor, ExternalPrinter};
@@ -2491,11 +2492,15 @@ pub async fn run_open(
         let ext_print_gen_rx = Arc::clone(&ext_print_gen);
         let exit_state_rx = Arc::clone(&exit_state);
         let conn_state_rx = Arc::clone(&conn_state);
+        let verbose_rx = opts.verbose;
+        let stderr_is_tty_rx = stderr_is_tty;
 
         Some(tokio::spawn(async move {
             let mut backoff_secs = cfg.poll_min_secs.max(1);
             let mut conn: Option<RelayConnection> = None;
             let mut phase = RecvPhase::initial_catchup();
+            let mut consecutive_transient_disconnects: u32 = 0;
+            let mut warned_limits = false;
 
             loop {
                 if *sd_rx.borrow() || recv_cancel.load(Ordering::Relaxed) {
@@ -2531,16 +2536,27 @@ pub async fn run_open(
                             };
                             match limits_res {
                                 Ok(lim) => {
-                                    if (lim.max_record_len as usize) < MAX_ENVELOPE_LEN
-                                        || (lim.max_read_budget as usize) < MAX_RELAY_RECORD_BYTES
+                                    if !warned_limits
+                                        && ((lim.max_record_len as usize) < MAX_ENVELOPE_LEN
+                                            || (lim.max_read_budget as usize)
+                                                < MAX_RELAY_RECORD_BYTES)
                                     {
-                                        eprintln!(
+                                        warned_limits = true;
+                                        let msg = format!(
                                             "warning: relay limits (max_record_len={}, max_read_budget={}) are below full plica V1 baseline ({}/{}); large messages may be rejected",
                                             lim.max_record_len,
                                             lim.max_read_budget,
                                             MAX_ENVELOPE_LEN,
                                             MAX_RELAY_RECORD_BYTES
                                         );
+                                        emit_recv_diag(
+                                            &terminal_ui_rx,
+                                            &ext_printer_rx,
+                                            &ext_print_gen_rx,
+                                            stderr_is_tty_rx,
+                                            &msg,
+                                        )
+                                        .await;
                                     }
                                     conn = Some(c);
                                     *conn_state_rx.lock().unwrap() = "connected";
@@ -2551,12 +2567,26 @@ pub async fn run_open(
                                     if *sd_rx.borrow() || recv_cancel.load(Ordering::Relaxed) {
                                         break;
                                     }
-                                    eprintln!("receive initial PARAMS error: {e}");
+                                    emit_recv_diag(
+                                        &terminal_ui_rx,
+                                        &ext_printer_rx,
+                                        &ext_print_gen_rx,
+                                        stderr_is_tty_rx,
+                                        &format!("receive initial PARAMS error: {e}"),
+                                    )
+                                    .await;
                                     if RelayConnection::is_permanent_error(&e) {
                                         let msg = format!(
                                             "receive loop terminated after permanent relay protocol rejection during initial PARAMS: {e}"
                                         );
-                                        eprintln!("{msg}");
+                                        emit_recv_diag(
+                                            &terminal_ui_rx,
+                                            &ext_printer_rx,
+                                            &ext_print_gen_rx,
+                                            stderr_is_tty_rx,
+                                            &msg,
+                                        )
+                                        .await;
                                         exit_state_rx.record_fatal(msg);
                                         recv_cancel.store(true, Ordering::Relaxed);
                                         let _ = recv_sd_tx.send(true);
@@ -2585,14 +2615,28 @@ pub async fn run_open(
                                 let msg = format!(
                                     "receive loop terminated after permanent relay handshake/configuration error: {e}"
                                 );
-                                eprintln!("{msg}");
+                                emit_recv_diag(
+                                    &terminal_ui_rx,
+                                    &ext_printer_rx,
+                                    &ext_print_gen_rx,
+                                    stderr_is_tty_rx,
+                                    &msg,
+                                )
+                                .await;
                                 exit_state_rx.record_fatal(msg);
                                 recv_cancel.store(true, Ordering::Relaxed);
                                 let _ = recv_sd_tx.send(true);
                                 break;
                             }
                             let jitter_ms = (current_unix_us() % 500) + 1;
-                            eprintln!("relay connect error: {e}; retrying in {backoff_secs}s");
+                            emit_recv_diag(
+                                &terminal_ui_rx,
+                                &ext_printer_rx,
+                                &ext_print_gen_rx,
+                                stderr_is_tty_rx,
+                                &format!("relay connect error: {e}; retrying in {backoff_secs}s"),
+                            )
+                            .await;
                             tokio::select! {
                                 _ = tokio::time::sleep(Duration::from_secs(backoff_secs) + Duration::from_millis(jitter_ms)) => {}
                                 _ = sd_rx.changed() => break,
@@ -2650,6 +2694,7 @@ pub async fn run_open(
                         }
                         match res {
                             Ok(outcome) => {
+                                consecutive_transient_disconnects = 0;
                                 exit_state_rx
                                     .clear_unresolved_persist_if_committed(outcome.committed_cursor);
                                 if outcome.should_backoff
@@ -2701,7 +2746,27 @@ pub async fn run_open(
                                 let state_err = e.downcast_ref::<StateError>();
                                 let is_fatal_state = state_err.is_some_and(|se| !is_transient_sqlite_busy(se));
                                 let is_transient_state = state_err.is_some_and(is_transient_sqlite_busy);
-                                eprintln!("receive error: {e}");
+                                let is_idle_drop = !is_permanent_relay
+                                    && !is_fatal_state
+                                    && !is_transient_state
+                                    && is_transient_idle_disconnect(e.as_ref());
+                                if is_idle_drop {
+                                    consecutive_transient_disconnects =
+                                        consecutive_transient_disconnects.saturating_add(1);
+                                } else {
+                                    consecutive_transient_disconnects = 0;
+                                }
+
+                                if !is_idle_drop || verbose_rx || consecutive_transient_disconnects >= 2 {
+                                    emit_recv_diag(
+                                        &terminal_ui_rx,
+                                        &ext_printer_rx,
+                                        &ext_print_gen_rx,
+                                        stderr_is_tty_rx,
+                                        &format!("receive error: {e}"),
+                                    )
+                                    .await;
+                                }
                                 if is_permanent_relay || is_fatal_state {
                                     let msg = if is_fatal_state {
                                         format!("receive loop terminated after unrecoverable local persistence error: {e}")
@@ -2710,7 +2775,14 @@ pub async fn run_open(
                                             "receive loop terminated after permanent relay protocol rejection: {e}"
                                         )
                                     };
-                                    eprintln!("{msg}");
+                                    emit_recv_diag(
+                                        &terminal_ui_rx,
+                                        &ext_printer_rx,
+                                        &ext_print_gen_rx,
+                                        stderr_is_tty_rx,
+                                        &msg,
+                                    )
+                                    .await;
                                     exit_state_rx.record_fatal(msg);
                                     recv_cancel.store(true, Ordering::Relaxed);
                                     *conn_state_rx.lock().unwrap() = "disconnected";
@@ -2727,19 +2799,31 @@ pub async fn run_open(
                                     );
                                 }
                                 // Keep the TLS connection alive if it is still synchronized (e.g. clean ERR_BUSY)!
-                                if conn.as_ref().map(|c| c.is_invalidated()).unwrap_or(true) {
+                                if is_idle_drop
+                                    || conn.as_ref().map(|c| c.is_invalidated()).unwrap_or(true)
+                                {
                                     conn = None;
                                     *conn_state_rx.lock().unwrap() = "reconnecting";
                                 }
                                 let jitter_ms = (current_unix_us() % 500) + 1;
+                                let sleep_dur = if is_idle_drop && consecutive_transient_disconnects == 1 {
+                                    // Routine NAT/proxy idle EOF/reset: reconnect transparently after tiny jitter.
+                                    Duration::from_millis(200 + jitter_ms)
+                                } else {
+                                    Duration::from_secs(backoff_secs)
+                                        + Duration::from_millis(jitter_ms)
+                                };
                                 tokio::select! {
-                                    _ = tokio::time::sleep(Duration::from_secs(backoff_secs) + Duration::from_millis(jitter_ms)) => {}
+                                    _ = tokio::time::sleep(sleep_dur) => {}
                                     _ = sd_rx.changed() => {
                                         *conn_state_rx.lock().unwrap() = "disconnected";
                                         break;
                                     }
                                 }
-                                backoff_secs = backoff_secs.saturating_mul(2).min(cfg.poll_max_secs.max(2));
+                                if !(is_idle_drop && consecutive_transient_disconnects == 1) {
+                                    backoff_secs =
+                                        backoff_secs.saturating_mul(2).min(cfg.poll_max_secs.max(2));
+                                }
                             }
                         }
                     }
@@ -3299,6 +3383,45 @@ fn emit_and_persist_self_sent_with_format<W: Write>(
         out.flush()?;
     }
     Ok(is_new)
+}
+
+fn is_transient_idle_disconnect(err: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    let Some(rce) = err.downcast_ref::<RelayClientError>() else {
+        return false;
+    };
+    match rce {
+        RelayClientError::Wire(WireError::Eof) => true,
+        RelayClientError::Wire(WireError::Io(io_err)) | RelayClientError::Io(io_err) => matches!(
+            io_err.kind(),
+            io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::TimedOut
+        ),
+        _ => false,
+    }
+}
+
+/// Emit a background receive diagnostic cleanly:
+/// - In an interactive terminal session where stdin, stdout, and stderr all point to the TTY,
+///   print via `rustyline`'s `ExternalPrinter` so the active input prompt is preserved and redrawn.
+/// - Whenever piped or stderr is redirected, write strictly to `stderr` so `stdout` stays pure.
+async fn emit_recv_diag(
+    terminal_ui: &tokio::sync::Mutex<()>,
+    ext_printer: &Option<Arc<Mutex<Box<dyn ExternalPrinter + Send>>>>,
+    ext_print_gen: &AtomicU64,
+    stderr_is_tty: bool,
+    msg: &str,
+) {
+    if stderr_is_tty && ext_printer.is_some() {
+        let _ui_guard = terminal_ui.lock().await;
+        let line = format!("{msg}\n");
+        if emit_terminal_bytes(ext_printer, ext_print_gen, line.as_bytes()).is_ok() {
+            return;
+        }
+    }
+    eprintln!("{msg}");
 }
 
 /// Write terminal output cleanly above any active `rustyline` prompt (when interactive TTY),

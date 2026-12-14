@@ -44,13 +44,12 @@ cargo build --release --bins --locked
 # 1. Start a local Relay (generates a self-signed cert and prints its SHA-256 pin)
 plica-relay serve --listen 127.0.0.1:7443 --db ./relay.db
 
-# 2. Generate your identity and a shared room
-plica identity new
-plica room new
+# 2. Generate your identity and a shared room (naming and binding Relay in one step)
+plica id new me
+plica room new notes -R '127.0.0.1:7443#<pin-from-relay-stderr>'
 
-# 3. Label them with local contact aliases and bind the Relay endpoint + pin
-plica contact set <your-identity-id> me
-plica contact set <room-id> notes --relay '127.0.0.1:7443#<pin-from-relay-stderr>'
+# 3. Inspect your local identities and rooms (TTY overview; 6-col TSV when piped)
+plica ls
 
 # 4. Open the room interactively (shorthand for `plica open notes me`)
 plica notes me
@@ -73,7 +72,7 @@ plica log notes --by-received -n 10 | capsa get -O ./downloads
 
 ## Status & Security Notes
 
-- Current release candidate: **`0.1.0-rc.3`**.
+- Current release candidate: **`0.1.0-rc.4`**.
 - `plica` uses static asymmetric Room keys (no automatic forward secrecy or ratchets—manual key rotation creates a fresh Room) and does not hide network-level metadata (source IPs, bucketed envelope sizes, or Locator access timing). See [docs/PLICA.md §16](docs/PLICA.md#16-security-properties) and [docs/CAPSA.md §7](docs/CAPSA.md#7-security-properties--boundaries).
 - The PostgreSQL backend for `plica-relay` (`--postgres-url` / `PLICA_RELAY_POSTGRES_URL`) is **experimental**; default SQLite is the primary V1 backend.
 

@@ -238,7 +238,9 @@ async fn capsa_cli_put_and_get_piped_from_plica_tsv_log() {
     let relay_arg = format!("{ep}#{}", hex::encode(pin));
     let capsa_bin = env!("CARGO_BIN_EXE_capsa");
     let base = std::env::temp_dir().join(format!("capsa-cli-{}", unique_tag()));
+    let plica_home = base.join("plica-home");
     let dl_dir = base.join("downloads");
+    std::fs::create_dir_all(&plica_home).unwrap();
     std::fs::create_dir_all(&dl_dir).unwrap();
 
     let src_file = base.join("secret.log");
@@ -247,6 +249,7 @@ async fn capsa_cli_put_and_get_piped_from_plica_tsv_log() {
 
     // 1. Upload via `capsa put` CLI
     let put_out = Command::new(capsa_bin)
+        .env("PLICA_HOME", &plica_home)
         .args([
             "put",
             src_file.to_str().unwrap(),
@@ -277,6 +280,7 @@ async fn capsa_cli_put_and_get_piped_from_plica_tsv_log() {
 
     // 2a. `plica log | capsa info`
     let mut info_child = Command::new(capsa_bin)
+        .env("PLICA_HOME", &plica_home)
         .arg("info")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -306,6 +310,7 @@ async fn capsa_cli_put_and_get_piped_from_plica_tsv_log() {
 
     // 2b. `plica log | capsa get -O <dl_dir>`
     let mut get_dir_child = Command::new(capsa_bin)
+        .env("PLICA_HOME", &plica_home)
         .args(["get", "-O", dl_dir.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -327,6 +332,7 @@ async fn capsa_cli_put_and_get_piped_from_plica_tsv_log() {
 
     // 2c. `plica log | capsa get` (direct streaming to STDOUT for grep/tar!)
     let mut get_stdout_child = Command::new(capsa_bin)
+        .env("PLICA_HOME", &plica_home)
         .arg("get")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -19,6 +19,8 @@ pub enum ConfigError {
     InvalidDuration(String),
     #[error("invalid relay configuration: {0}")]
     InvalidRelay(String),
+    #[error("invalid keystore configuration: {0}")]
+    InvalidKeystore(String),
     #[error("invalid timestamp filter: {0}")]
     InvalidTimestamp(String),
     #[error("invalid alias: {0}")]
@@ -43,6 +45,9 @@ pub struct PlicaConfig {
     /// Optional external editor command for `/editor` in `plica open` (e.g. `"vim"`, `"nvim"`, `"code --wait"`).
     /// Falls back to `$VISUAL`, `$EDITOR`, or `vi` (`notepad` on Windows).
     pub editor: Option<String>,
+    /// Optional keystore backend (`"keychain"` / `"os-keychain"` or `"file"`).
+    /// Overridden by `PLICA_KEYSTORE` env var if set; defaults to OS keychain.
+    pub keystore: Option<String>,
     /// Optional outbound Relay allowlist shared with `capsa` (normalized `host:port` entries).
     pub allowed_relays: Vec<String>,
     pub relays: HashMap<String, RelayEndpointConfig>,
@@ -64,12 +69,13 @@ impl From<ConfigFile> for PlicaConfig {
             default_ttl: file.default_ttl.unwrap_or_else(|| "30d".into()),
             default_relay: file.default_relay,
             default_identity: file.default_identity,
-            default_wait_secs: file.default_wait_secs.unwrap_or(300),
+            default_wait_secs: file.default_wait_secs.unwrap_or(45),
             max_pow_attempts: file.max_pow_attempts.unwrap_or(50_000_000),
             poll_min_secs: file.poll_min_secs.unwrap_or(2),
             poll_max_secs: file.poll_max_secs.unwrap_or(30),
             open_history_lines: file.open_history_lines.unwrap_or(5),
             editor: file.editor,
+            keystore: file.keystore,
             allowed_relays: file.allowed_relays,
             relays: file.relays,
             shared_relay_policy: None,
@@ -85,6 +91,14 @@ impl PlicaConfig {
             Err(e) => return Err(ConfigError::Io(e)),
         };
         let mut cfg: Self = toml::from_str(&raw)?;
+        if let Some(ref raw_ks) = cfg.keystore {
+            let norm = raw_ks.trim().to_ascii_lowercase();
+            if !matches!(norm.as_str(), "keychain" | "os-keychain" | "file") {
+                return Err(ConfigError::InvalidKeystore(format!(
+                    "unsupported keystore '{raw_ks}' in config.toml: expected 'keychain' (default) or 'file'"
+                )));
+            }
+        }
         // Delegate pin & outbound allowlist validation to `SharedRelayDefaults` so `plica` and
         // `capsa` share ONE single implementation with zero behavioral drift.
         let shared = SharedRelayDefaults::from_parts(
@@ -362,6 +376,19 @@ impl AliasBook {
         relay: Option<String>,
         ttl: Option<String>,
     ) -> Result<(), ConfigError> {
+        validate_alias(alias).map_err(|e| ConfigError::InvalidAlias(e.to_string()))?;
+        self.set_metadata(id_hex, Some(alias), relay, ttl)
+    }
+
+    /// Insert or update an entry in the local target metadata book.
+    /// `alias` may be `None` or `Some("")` when a target only stores default `relay`/`ttl` without a name.
+    pub fn set_metadata(
+        &mut self,
+        id_hex: &str,
+        alias: Option<&str>,
+        relay: Option<String>,
+        ttl: Option<String>,
+    ) -> Result<(), ConfigError> {
         if id_hex.len() != 64
             || !id_hex
                 .bytes()
@@ -371,7 +398,10 @@ impl AliasBook {
                 "ID must be 64-char lowercase hex".into(),
             ));
         }
-        validate_alias(alias).map_err(|e| ConfigError::InvalidAlias(e.to_string()))?;
+        let alias_str = alias.unwrap_or("");
+        if !alias_str.is_empty() {
+            validate_alias(alias_str).map_err(|e| ConfigError::InvalidAlias(e.to_string()))?;
+        }
         if let Some(ref r) = relay {
             validate_alias(r)
                 .map_err(|_| ConfigError::InvalidAlias("invalid relay field".into()))?;
@@ -380,14 +410,16 @@ impl AliasBook {
             parse_duration_secs(t)?;
         }
         let prev = self.take_entry(id_hex);
-        self.by_alias
-            .entry(alias.to_owned())
-            .or_default()
-            .insert(id_hex.to_owned());
+        if !alias_str.is_empty() {
+            self.by_alias
+                .entry(alias_str.to_owned())
+                .or_default()
+                .insert(id_hex.to_owned());
+        }
         self.entries.insert(
             id_hex.to_string(),
             AliasEntry {
-                alias: alias.to_string(),
+                alias: alias_str.to_string(),
                 relay: relay.or_else(|| prev.as_ref().and_then(|p| p.relay.clone())),
                 ttl: ttl
                     .map(|t| t.trim().to_owned())
@@ -399,7 +431,9 @@ impl AliasBook {
 
     fn take_entry(&mut self, id_hex: &str) -> Option<AliasEntry> {
         let entry = self.entries.remove(id_hex)?;
-        if let Some(ids) = self.by_alias.get_mut(&entry.alias) {
+        if !entry.alias.is_empty()
+            && let Some(ids) = self.by_alias.get_mut(&entry.alias)
+        {
             ids.remove(id_hex);
             if ids.is_empty() {
                 self.by_alias.remove(&entry.alias);
@@ -417,7 +451,10 @@ impl AliasBook {
     }
 
     pub fn get(&self, id_hex: &str) -> Option<&str> {
-        self.entries.get(id_hex).map(|e| e.alias.as_str())
+        self.entries
+            .get(id_hex)
+            .filter(|e| !e.alias.is_empty())
+            .map(|e| e.alias.as_str())
     }
 
     pub fn get_entry(&self, id_hex: &str) -> Option<&AliasEntry> {
@@ -526,6 +563,21 @@ mod tests {
         assert_eq!(book.display_identity(&a, true), "Bob");
         assert!(book.remove(&a.to_hex()));
         assert!(book.matching_ids("Bob").is_empty());
+
+        // `keystore` config validation: accepts 'file', 'keychain', 'os-keychain', rejects unknown.
+        let tmp = std::env::temp_dir().join(format!("plica-cfg-ks-{}", current_unix_us()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let cfg_path = tmp.join("config.toml");
+        std::fs::write(&cfg_path, "keystore = 'file'\n").unwrap();
+        let loaded = PlicaConfig::load(&cfg_path).unwrap();
+        assert_eq!(loaded.keystore.as_deref(), Some("file"));
+        assert_eq!(loaded.default_wait_secs, 45);
+        std::fs::write(&cfg_path, "keystore = 'bogus'\n").unwrap();
+        assert!(matches!(
+            PlicaConfig::load(&cfg_path),
+            Err(ConfigError::InvalidKeystore(_))
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

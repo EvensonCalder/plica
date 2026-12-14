@@ -1,5 +1,16 @@
 /* Probe whether the current OS/sandbox allows RW->RX->RW page transitions for HashWX JIT.
  * Kept separate from vendored upstream tevador/hashwx so vendor/hashwx remains bit-for-bit upstream. */
+#if !defined(_WIN32) && !defined(__CYGWIN__) && !defined(__wasm__)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#ifndef _BSD_SOURCE
+#define _BSD_SOURCE
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#endif
 #include <stddef.h>
 
 #if defined(__wasm__)

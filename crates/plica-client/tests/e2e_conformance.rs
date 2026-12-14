@@ -993,18 +993,18 @@ async fn cli_process_regression_empty_lines_multiline_rescan_memory_identity() {
         .to_string();
 
     // Alias alice's identity as "me"
-    let set_contact = Command::new(bin)
-        .args(["contact", "set", &alice_id, "me"])
+    let set_alias = Command::new(bin)
+        .args(["set", &alice_id, "me"])
         .env("PLICA_HOME", &alice_home)
         .env("PLICA_KEYSTORE", "file")
         .output()
         .await
         .unwrap();
-    assert!(set_contact.status.success());
+    assert!(set_alias.status.success());
 
     // Export public room card and import into sender_home (send-only!)
     let pub_room = Command::new(bin)
-        .args(["room", "export", &room_id])
+        .args(["export", &room_id])
         .env("PLICA_HOME", &alice_home)
         .env("PLICA_KEYSTORE", "file")
         .output()
@@ -1015,7 +1015,7 @@ async fn cli_process_regression_empty_lines_multiline_rescan_memory_identity() {
     std::fs::write(&pub_room_file, &pub_room.stdout).unwrap();
 
     let imp = Command::new(bin)
-        .args(["room", "import", pub_room_file.to_str().unwrap()])
+        .args(["import", pub_room_file.to_str().unwrap()])
         .env("PLICA_HOME", &sender_home)
         .env("PLICA_KEYSTORE", "file")
         .output()
@@ -2826,7 +2826,7 @@ fn private_export_checks_permissions_and_import_accepts_a_pipe() {
         assert!(created.status.success());
         let text = String::from_utf8(created.stdout).unwrap();
         let id = text.split_whitespace().next().unwrap();
-        let args = [kind, "export", id, "--private"];
+        let args = ["export", id, "--private"];
         let path = home.join("unsafe");
         let f = std::fs::File::create(&path).unwrap();
         f.set_permissions(std::fs::Permissions::from_mode(0o644))
@@ -2837,7 +2837,7 @@ fn private_export_checks_permissions_and_import_accepts_a_pipe() {
         let exported = cli("src").args(args).output().unwrap();
         assert!(exported.status.success());
         let mut child = cli("dst")
-            .args([kind, "import", "-"])
+            .args(["import", "-"])
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -2854,4 +2854,161 @@ fn private_export_checks_permissions_and_import_accepts_a_pipe() {
         assert!(imported.stdout == exported.stdout);
     }
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn cli_option_b_unified_commands_and_config_keystore() {
+    use std::process::Command;
+
+    let base = std::env::temp_dir().join(format!("plica-optb-cli-{}", current_unix_us()));
+    let home_a = base.join("a");
+    let home_b = base.join("b");
+    std::fs::create_dir_all(&home_a).unwrap();
+    std::fs::create_dir_all(&home_b).unwrap();
+
+    // Configure keystore = "file" purely via config.toml (NO PLICA_KEYSTORE env var!)
+    std::fs::write(home_a.join("config.toml"), "keystore = \"file\"\n").unwrap();
+    std::fs::write(home_b.join("config.toml"), "keystore = \"file\"\n").unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_plica");
+    let run_cli = |home: &std::path::Path, args: &[&str]| {
+        Command::new(bin)
+            .args(args)
+            .env("PLICA_HOME", home)
+            .env_remove("PLICA_KEYSTORE")
+            .output()
+            .unwrap()
+    };
+
+    // 1. Create identity & room with inline alias + relay + ttl
+    let id_out = run_cli(&home_a, &["id", "new", "me", "-R", "127.0.0.1:7443"]);
+    assert!(
+        id_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&id_out.stderr)
+    );
+    let me_id = String::from_utf8(id_out.stdout).unwrap().trim().to_string();
+    assert_eq!(me_id.len(), 64);
+
+    let room_out = run_cli(
+        &home_a,
+        &["room", "new", "family", "-R", "127.0.0.1:7443", "-t", "7d"],
+    );
+    assert!(
+        room_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&room_out.stderr)
+    );
+    let room_id = String::from_utf8(room_out.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(room_id.len(), 64);
+
+    // 2. Piped `plica ls` outputs canonical 6-column TSV
+    let ls_out = run_cli(&home_a, &["ls"]);
+    assert!(ls_out.status.success());
+    let ls_txt = String::from_utf8(ls_out.stdout).unwrap();
+    let lines: Vec<&str> = ls_txt.lines().collect();
+    assert_eq!(lines.len(), 2, "got: {ls_txt}");
+    assert_eq!(
+        lines[0],
+        format!("identity\t{me_id}\tprivate\tme\t127.0.0.1:7443\t-")
+    );
+    assert_eq!(
+        lines[1],
+        format!("room\t{room_id}\tread-write\tfamily\t127.0.0.1:7443\t7d")
+    );
+
+    // 3. `plica ls -r` filters rooms only; `--pretty` renders human grouped view
+    let ls_r = run_cli(&home_a, &["ls", "-r"]);
+    assert!(ls_r.status.success());
+    assert_eq!(String::from_utf8(ls_r.stdout).unwrap().lines().count(), 1);
+    let ls_pretty = run_cli(&home_a, &["ls", "--pretty"]);
+    assert!(ls_pretty.status.success());
+    let pretty_txt = String::from_utf8(ls_pretty.stdout).unwrap();
+    assert!(pretty_txt.contains("Identities:") && pretty_txt.contains("Rooms:"));
+
+    // 4. `plica rename` preserves relay & ttl; `plica set` updates & clears cleanly
+    assert!(
+        run_cli(&home_a, &["rename", "family", "home"])
+            .status
+            .success()
+    );
+    let ls_after_rename = String::from_utf8(run_cli(&home_a, &["ls", "-r"]).stdout).unwrap();
+    assert_eq!(
+        ls_after_rename.trim(),
+        format!("room\t{room_id}\tread-write\thome\t127.0.0.1:7443\t7d")
+    );
+    assert!(
+        run_cli(&home_a, &["set", "home", "--clear-ttl"])
+            .status
+            .success()
+    );
+    let ls_after_clear = String::from_utf8(run_cli(&home_a, &["ls", "-r"]).stdout).unwrap();
+    assert_eq!(
+        ls_after_clear.trim(),
+        format!("room\t{room_id}\tread-write\thome\t127.0.0.1:7443\t-")
+    );
+
+    // 5. Unified `plica export` & `plica import` auto-detect identity vs room
+    let exp_id = run_cli(&home_a, &["export", "me"]);
+    assert!(exp_id.status.success());
+    let id_pub_file = base.join("me.pub");
+    std::fs::write(&id_pub_file, &exp_id.stdout).unwrap();
+
+    let exp_room = run_cli(&home_a, &["export", "home"]);
+    assert!(exp_room.status.success());
+    let room_pub_file = base.join("home.pub");
+    std::fs::write(&room_pub_file, &exp_room.stdout).unwrap();
+
+    // Invalid relay on import must fail cleanly WITHOUT importing the credential
+    let bad_imp = run_cli(
+        &home_b,
+        &[
+            "import",
+            id_pub_file.to_str().unwrap(),
+            "alice",
+            "-R",
+            "bad-relay",
+        ],
+    );
+    assert!(!bad_imp.status.success());
+    assert!(run_cli(&home_b, &["ls"]).stdout.is_empty());
+
+    assert!(
+        run_cli(&home_b, &["import", id_pub_file.to_str().unwrap(), "alice"])
+            .status
+            .success()
+    );
+    assert!(
+        run_cli(
+            &home_b,
+            &[
+                "import",
+                room_pub_file.to_str().unwrap(),
+                "shared",
+                "-R",
+                "127.0.0.1:7443"
+            ]
+        )
+        .status
+        .success()
+    );
+    let b_ls = String::from_utf8(run_cli(&home_b, &["ls"]).stdout).unwrap();
+    assert!(b_ls.contains(&format!("identity\t{me_id}\tpublic\talice\t-\t-")));
+    assert!(b_ls.contains(&format!(
+        "room\t{room_id}\tsend-only\tshared\t127.0.0.1:7443\t-"
+    )));
+
+    // 6. Invalid PLICA_KEYSTORE env overrides config.toml and fails explicitly
+    let bad_ks = Command::new(bin)
+        .args(["id", "new"])
+        .env("PLICA_HOME", &home_b)
+        .env("PLICA_KEYSTORE", "nope")
+        .output()
+        .unwrap();
+    assert!(!bad_ks.status.success());
+
+    let _ = std::fs::remove_dir_all(&base);
 }
